@@ -1,0 +1,4 @@
+fdb==2.0.4
+google-auth==2.43.0
+requests==2.32.5
+psycopg[binary]==3.3.9
