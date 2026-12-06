@@ -33,6 +33,40 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 @app.on_event("startup")
 def _open():
     pool.open(wait=False)
+    if os.environ.get("SELFTEST") == "1":
+        import threading
+        threading.Thread(target=_selftest, daemon=True).start()
+
+
+def _selftest():
+    """Controllo all'avvio sui dati veri: riepiloghi nei log con prefisso [selftest]."""
+    def out(name, val, t0):
+        print(f"[selftest] {name} {time.time() - t0:.2f}s " + json.dumps(val, default=_default, ensure_ascii=False)[:2500], flush=True)
+    try:
+        pool.wait(30)
+        today = dt.datetime.now(TZ).date()
+        nov = (dt.date(2026, 11, 1), dt.date(2026, 11, 30))
+        checks = [
+            ("ultimo_giorno", lambda db: Q.ultimo_giorno_con_vendite(db, today)),
+            ("kpi_nov", lambda db: Q.kpi_with_prev(db, *nov)),
+            ("serie_nov", lambda db: [(p["b"], round(p["incasso"]), p["coperti"]) for p in Q.series(db, *nov)["points"]][:31]),
+            ("settimana_anno", lambda db: Q.weekdays(db, dt.date(2026, 1, 1), today)),
+            ("servizi_anno", lambda db: Q.breakdown(db, dt.date(2026, 1, 1), today, "servizio")),
+            ("canali_anno", lambda db: Q.breakdown(db, dt.date(2026, 1, 1), today, "canale")),
+            ("categorie_anno", lambda db: Q.categorie(db, dt.date(2026, 1, 1), today)),
+            ("piatti_anno", lambda db: [(r["k"], r["categoria"], r["qta"], round(r["incasso"])) for r in Q.piatti(db, dt.date(2026, 1, 1), today)[:40]]),
+            ("non_venduti", lambda db: Q.non_venduti(db, dt.date(2026, 1, 1), today)[:30]),
+            ("costi_anno", lambda db: {k: v for k, v in Q.costi(db, dt.date(2026, 1, 1), today).items() if k in ("cur", "prev", "incassi_netto")}),
+            ("da_pagare", lambda db: len(Q.costi(db, today, today)["da_pagare"])),
+            ("crediti", lambda db: [(r["giorno"], r["cliente"], r["dasaldare"]) for r in Q.crediti(db)[:15]]),
+            ("eventi_anno", lambda db: [(r["giorno"], r["cliente"], r["tot"], r["coperti"]) for r in Q.eventi(db, dt.date(2026, 1, 1), today)[:15]]),
+            ("oggi", lambda db: {k: v for k, v in Q.oggi(db, Q.ultimo_giorno_con_vendite(db, today)).items() if k in ("giorno", "kpi", "mtd", "ytd", "ytd_prev")}),
+        ]
+        for name, fn in checks:
+            t0 = time.time()
+            out(name, run(fn), t0)
+    except Exception as e:
+        print(f"[selftest] ERRORE {e!r}", flush=True)
 
 
 class DB:
