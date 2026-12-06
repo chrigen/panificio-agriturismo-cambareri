@@ -160,6 +160,9 @@ def sync_once(drive):
 
 def main():
     init_meta()
+    while not os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON"):
+        log("manca GOOGLE_SERVICE_ACCOUNT_JSON: impostala su Railway, intanto aspetto")
+        time.sleep(600)
     drive = Drive()
     log(f"avvio: controllo ogni {POLL} s come {drive.email}")
     while True:
