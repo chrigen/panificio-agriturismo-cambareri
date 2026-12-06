@@ -1,0 +1,622 @@
+/* Statistiche L'Antico Carro — interfaccia (dati in sola lettura da Easyfatt). */
+(() => {
+"use strict";
+
+// ------------------------------------------------------------ utilità
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const eur0 = new Intl.NumberFormat("it-IT", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
+const eur2 = new Intl.NumberFormat("it-IT", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const int = new Intl.NumberFormat("it-IT", { maximumFractionDigits: 0 });
+const dec1 = new Intl.NumberFormat("it-IT", { maximumFractionDigits: 1 });
+const pct0 = new Intl.NumberFormat("it-IT", { style: "percent", maximumFractionDigits: 0 });
+const E = (v) => (v == null ? "—" : eur0.format(v));
+const E2 = (v) => (v == null ? "—" : eur2.format(v));
+const N = (v) => (v == null ? "—" : int.format(v));
+const GIORNI = ["", "Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"];
+const GG = ["", "Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
+const MESI = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
+
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const parse = (s) => { const [y, m, d] = s.slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d); };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const fmtDay = (s, opt = {}) => parse(s).toLocaleDateString("it-IT", { weekday: opt.weekday === false ? undefined : (opt.weekday ?? "short"), day: "numeric", month: "short", year: opt.year ? "numeric" : undefined });
+const fmtRange = (a, b) => (a === b ? fmtDay(a, { year: true }) : `${fmtDay(a, { weekday: false })} – ${fmtDay(b, { weekday: false, year: true })}`);
+const plural = (n, one, many) => `${N(n)} ${n === 1 ? one : many}`;
+const hhmm = (ts) => (ts ? ts.slice(11, 16) : "");
+
+function delta(cur, prev, { invert = false, label = "", money = false } = {}) {
+  if (cur == null || prev == null) return "";
+  if (!prev) return cur ? `<span class="delta eq">nuovo${label ? " " + label : ""}</span>` : "";
+  const r = cur / prev - 1;
+  if (Math.abs(r) < 0.005) return `<span class="delta eq">= ${label}</span>`;
+  const up = r > 0;
+  const good = invert ? !up : up;
+  const diff = money ? ` (${up ? "+" : "−"}${E(Math.abs(cur - prev))})` : "";
+  return `<span class="delta ${good ? "up" : "down"}">${up ? "▲" : "▼"} ${up ? "+" : "−"}${pct0.format(Math.abs(r))}${diff}</span>${label ? " " + label : ""}`;
+}
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("ac." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("ac." + k, JSON.stringify(v)); } catch { /* storage non disponibile */ } },
+};
+
+async function api(path, params = {}) {
+  const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== "")).toString();
+  const r = await fetch(`/api/${path}${qs ? "?" + qs : ""}`, { credentials: "same-origin" });
+  if (r.status === 401) { location.href = "/login"; throw new Error("login"); }
+  if (!r.ok) throw new Error(`Errore ${r.status}`);
+  return r.json();
+}
+
+// ------------------------------------------------------------ periodo
+const PRESETS = [
+  ["7g", "7 giorni"], ["30g", "30 giorni"], ["mese", "Questo mese"], ["mesep", "Mese scorso"],
+  ["anno", "Quest'anno"], ["annop", "Anno scorso"], ["12m", "12 mesi"], ["custom", "Scegli…"],
+];
+function presetRange(key) {
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  switch (key) {
+    case "7g": return [addDays(t, -6), t];
+    case "30g": return [addDays(t, -29), t];
+    case "mese": return [new Date(t.getFullYear(), t.getMonth(), 1), t];
+    case "mesep": return [new Date(t.getFullYear(), t.getMonth() - 1, 1), new Date(t.getFullYear(), t.getMonth(), 0)];
+    case "anno": return [new Date(t.getFullYear(), 0, 1), t];
+    case "annop": return [new Date(t.getFullYear() - 1, 0, 1), new Date(t.getFullYear() - 1, 11, 31)];
+    case "12m": return [addDays(new Date(t.getFullYear() - 1, t.getMonth(), t.getDate()), 1), t];
+    default: return null;
+  }
+}
+const state = {
+  tab: "oggi",
+  preset: store.get("preset", "30g"),
+  custom: store.get("custom", null),
+  giorno: null,
+  metric: "incasso",
+  menuCat: null,
+  menuSort: "incasso",
+};
+function period() {
+  if (state.preset === "custom" && state.custom) return state.custom;
+  const r = presetRange(state.preset === "custom" ? "30g" : state.preset);
+  return [iso(r[0]), iso(r[1])];
+}
+
+function renderPeriodBar() {
+  const bar = $("#periodbar");
+  if (state.tab === "oggi") {
+    bar.innerHTML = `<div class="date-nav">
+      <button id="dprev" aria-label="Giorno prima">‹</button>
+      <div class="d"><span id="dlabel">${state.giorno ? esc(fmtDay(state.giorno, { weekday: "long", year: true })) : "…"}</span><input type="date" id="dpick" aria-label="Scegli il giorno"></div>
+      <button id="dnext" aria-label="Giorno dopo">›</button>
+      <button class="today" id="dtoday">Ultimo</button></div>`;
+    $("#dprev").onclick = () => moveDay(-1);
+    $("#dnext").onclick = () => moveDay(1);
+    $("#dtoday").onclick = () => { state.giorno = null; show(); };
+    $("#dpick").onchange = (e) => { if (e.target.value) { state.giorno = e.target.value; show(); } };
+    return;
+  }
+  const [dal, al] = period();
+  bar.innerHTML = `<div class="chips">${PRESETS.map(([k, l]) => `<button class="chip ${state.preset === k ? "on" : ""}" data-p="${k}">${l}</button>`).join("")}</div>
+    <div class="custom ${state.preset === "custom" ? "on" : ""}"><input type="date" id="cdal" value="${dal}"><input type="date" id="cal" value="${al}"><button id="cok">Vai</button></div>
+    <div class="range-label"><b>${esc(fmtRange(dal, al))}</b> · confronto con lo stesso periodo dell'anno prima</div>`;
+  bar.querySelectorAll(".chip").forEach((b) => (b.onclick = () => {
+    state.preset = b.dataset.p; store.set("preset", state.preset);
+    if (state.preset === "custom") { if (!state.custom) state.custom = period(); renderPeriodBar(); return; }
+    show();
+  }));
+  const ok = $("#cok");
+  if (ok) ok.onclick = () => {
+    const a = $("#cdal").value, b = $("#cal").value;
+    if (!a || !b) return;
+    state.custom = a <= b ? [a, b] : [b, a]; store.set("custom", state.custom); show();
+  };
+}
+function moveDay(n) {
+  const base = state.giorno ? parse(state.giorno) : new Date();
+  state.giorno = iso(addDays(base, n)); show();
+}
+
+// ------------------------------------------------------------ grafici
+Chart.defaults.font.family = getComputedStyle(document.documentElement).fontFamily;
+Chart.defaults.font.size = 12;
+Chart.defaults.color = "#6b6458";
+Chart.defaults.animation.duration = 250;
+Chart.defaults.plugins.legend.display = false;
+Chart.defaults.plugins.tooltip.backgroundColor = "#1f1d1a";
+Chart.defaults.plugins.tooltip.padding = 10;
+Chart.defaults.plugins.tooltip.cornerRadius = 8;
+Chart.defaults.plugins.tooltip.displayColors = true;
+Chart.defaults.plugins.tooltip.boxPadding = 4;
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const charts = [];
+function chart(canvas, cfg) {
+  const c = new Chart(canvas, cfg);
+  charts.push(c);
+  return c;
+}
+function destroyCharts() { while (charts.length) charts.pop().destroy(); }
+const gridY = { grid: { color: "#efe9dd", drawTicks: false }, border: { display: false }, ticks: { padding: 6 } };
+const noGridX = { grid: { display: false }, border: { color: "#d9d1c2" }, ticks: { maxRotation: 0, autoSkip: true, autoSkipPadding: 10 } };
+const moneyTick = (v) => (Math.abs(v) >= 1000 ? `${dec1.format(v / 1000)}k` : int.format(v));
+
+// ------------------------------------------------------------ componenti
+const tile = (label, val, sub = "") => `<div class="tile"><div class="label">${label}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
+const sec = (title, hint = "") => `<div class="sec"><h2>${title}</h2>${hint ? `<span class="hint">${hint}</span>` : ""}</div>`;
+
+function hbars(rows, { name = "k", val = "incasso", prev = "prev_incasso", fmt = E, meta = null, click = null } = {}) {
+  if (!rows.length) return `<div class="empty">Nessun dato nel periodo</div>`;
+  const max = Math.max(...rows.map((r) => Math.max(r[val] || 0, prev ? r[prev] || 0 : 0)), 1);
+  const tot = rows.reduce((s, r) => s + (r[val] || 0), 0);
+  return `<div class="bars">${rows.map((r, i) => {
+    const w = Math.max(0, (r[val] || 0) / max * 100);
+    const pv = prev && r[prev] ? `<span class="bar-prev" style="left:calc(${(r[prev] / max * 100).toFixed(2)}% - 1px)" title="anno prima: ${esc(fmt(r[prev]))}"></span>` : "";
+    const share = tot ? pct0.format((r[val] || 0) / tot) : "";
+    const extra = meta ? meta(r) : `<span>${share} del totale</span>${prev ? `<span>${delta(r[val], r[prev], { label: "vs anno prima" })}</span>` : ""}`;
+    return `<div class="bar-row ${click ? "click" : ""}" data-i="${i}">
+      <div class="bar-name">${esc(r[name])}</div><div class="bar-val">${fmt(r[val])}</div>
+      <div class="bar-track"><span class="bar-fill" style="width:${w.toFixed(2)}%"></span>${pv}</div>
+      <div class="bar-meta">${extra}</div></div>`;
+  }).join("")}</div>`;
+}
+const prevLegend = `<div class="legend"><span><i class="box" style="background:var(--series-1)"></i>periodo scelto</span><span><i style="background:var(--text-2);width:2px;height:12px"></i>stesso periodo anno prima</span></div>`;
+
+function contiList(rows, { limit = 30 } = {}) {
+  if (!rows.length) return `<div class="empty">Nessun conto</div>`;
+  const id = "cl" + Math.random().toString(36).slice(2, 7);
+  const item = (r) => `<div class="li click" data-doc="${r.iddoc}">
+      <div class="t">${esc(r.cliente || "Senza nome")}${r.canale === "Eventi" ? '<span class="tag">evento</span>' : ""}${r.saldato === 0 && r.dasaldare > 0 ? '<span class="tag warn">da saldare</span>' : ""}</div>
+      <div class="s">${r.ts ? hhmm(r.ts) + " · " : ""}${esc(r.pagamento)}${r.coperti ? ` · ${N(r.coperti)} coperti` : ""} · n. ${esc(r.num)}</div>
+      <div class="v">${E2(r.tot)}</div></div>`;
+  setTimeout(() => {
+    const box = document.getElementById(id);
+    if (!box) return;
+    const btn = box.querySelector(".more");
+    if (btn) btn.onclick = () => { box.querySelector(".list").insertAdjacentHTML("beforeend", rows.slice(limit).map(item).join("")); btn.remove(); };
+  });
+  return `<div id="${id}"><div class="list">${rows.slice(0, limit).map(item).join("")}</div>${rows.length > limit ? `<button class="more">Mostra tutti (${rows.length})</button>` : ""}</div>`;
+}
+
+// apertura del dettaglio conto (delegata)
+document.addEventListener("click", (e) => {
+  const li = e.target.closest("[data-doc]");
+  if (li) openConto(li.dataset.doc);
+});
+async function openConto(id) {
+  openSheet(`<div class="empty">Carico il conto…</div>`);
+  try {
+    const { head: h, righe } = await api(`conto/${id}`);
+    const sum = righe.reduce((s, r) => s + r.importo, 0);
+    openSheet(`<h3>${esc(h.cliente || "Conto")}</h3>
+      <div class="meta">${esc(fmtDay(h.giorno, { weekday: "long", year: true }))}${h.ts ? " · " + hhmm(h.ts) : ""} · ${esc(h.servizio)} · n. ${esc(h.num)}<br>${esc(h.pagamento)}${h.saldato === 0 && h.dasaldare > 0 ? ` · <b>da saldare ${E2(h.dasaldare)}</b>` : ""}</div>
+      <table>${righe.map((r) => `<tr><td>${esc(r.piatto)}</td><td class="n">${r.qta ? dec1.format(r.qta) + " ×" : ""}</td><td class="n">${E2(r.importo)}</td></tr>`).join("")}
+      <tr class="tot"><td>Totale conto</td><td></td><td class="n">${E2(h.tot)}</td></tr></table>
+      ${Math.abs(sum - h.tot) > 0.05 ? `<p class="note">Le righe sommano ${E2(sum)}: la differenza è uno sconto o un arrotondamento fatto sul conto.</p>` : ""}`);
+  } catch (err) {
+    openSheet(`<div class="err">${esc(err.message)}</div>`);
+  }
+}
+function openSheet(html) {
+  $("#sheetbody").innerHTML = html;
+  $("#sheet").classList.add("on"); $("#sheetbg").classList.add("on");
+}
+function closeSheet() { $("#sheet").classList.remove("on"); $("#sheetbg").classList.remove("on"); }
+$("#sheetbg").onclick = closeSheet;
+$("#sheetclose").onclick = closeSheet;
+
+// ------------------------------------------------------------ pagina: Oggi
+async function viewOggi(v, alive) {
+  const d = await api("oggi", { giorno: state.giorno });
+  if (!alive()) return;
+  destroyCharts(); serieChart = null;
+  state.giorno = d.giorno;
+  renderPeriodBar();
+  const k = d.kpi, ws = d.settimana_scorsa, ly = d.anno_scorso, m = d.media_stesso_giorno;
+  const dow = GIORNI[(parse(d.giorno).getDay() || 7)].toLowerCase();
+  const nothing = !k.conti;
+  v.innerHTML = `
+  <div class="card hero">
+    <div class="label">Incasso della giornata</div>
+    <div class="big">${E(k.incasso)}</div>
+    <div class="deltas">
+      ${nothing ? "<span>Nessun conto registrato in questo giorno.</span>" : ""}
+      ${!nothing && d.giorno === iso(new Date()) ? "<span><b>Giornata in corso</b>: i confronti sono con giornate intere.</span>" : ""}
+      ${!nothing && ws.conti ? `<span>${delta(k.incasso, ws.incasso, { money: true })} vs ${dow} scorso</span>` : ""}
+      ${!nothing && m && m.n ? `<span>${delta(k.incasso, m.incasso)} vs media del ${dow} (${m.n} sett.)</span>` : ""}
+      ${!nothing && ly.conti ? `<span>${delta(k.incasso, ly.incasso)} vs un anno fa</span>` : ""}
+    </div>
+  </div>
+  <div class="tiles">
+    ${tile("Coperti", N(k.coperti), ws.conti ? delta(k.coperti, ws.coperti, { label: "vs sett. scorsa" }) : "stima")}
+    ${tile("Conti", N(k.conti), ws.conti ? delta(k.conti, ws.conti, { label: "vs sett. scorsa" }) : "")}
+    ${tile("Scontrino medio", E(k.scontrino_medio), ws.conti ? delta(k.scontrino_medio, ws.scontrino_medio, { label: "vs sett. scorsa" }) : "")}
+    ${tile("Spesa per coperto", E2(k.per_coperto), ws.coperti ? delta(k.per_coperto, ws.per_coperto, { label: "vs sett. scorsa" }) : "")}
+  </div>
+  <div class="split">
+    ${tile("Pranzo", E(k.pranzo), `${N(k.coperti_pranzo)} coperti`)}
+    ${tile("Cena", E(k.cena), `${N(k.coperti_cena)} coperti`)}
+  </div>
+  ${k.nd ? `<p class="note">${E(k.nd)} di conti senza orario (non assegnati a pranzo o cena).</p>` : ""}
+
+  ${sec("Il mese e l'anno", "rispetto allo stesso periodo dell'anno prima")}
+  <div class="tiles">
+    ${tile(`Da inizio ${MESI[parse(d.giorno).getMonth()]}`, E(d.mtd.incasso), delta(d.mtd.incasso, d.mtd_prev.incasso, { money: true }))}
+    ${tile(`Da inizio ${parse(d.giorno).getFullYear()}`, E(d.ytd.incasso), delta(d.ytd.incasso, d.ytd_prev.incasso, { money: true }))}
+    ${tile("Coperti del mese", N(d.mtd.coperti), delta(d.mtd.coperti, d.mtd_prev.coperti))}
+    ${tile("Coperti dell'anno", N(d.ytd.coperti), delta(d.ytd.coperti, d.ytd_prev.coperti))}
+  </div>
+
+  ${d.orari.length ? `${sec("Conti chiusi per ora")}<div class="card"><div class="chart-box small"><canvas id="cOre"></canvas></div></div>` : ""}
+
+  ${d.top.length ? `${sec("Più venduti oggi")}<div class="card">${hbars(d.top.slice(0, 8), { prev: null, meta: (r) => `<span>${dec1.format(r.qta)} pz</span><span>${esc(r.categoria)}</span>` })}</div>` : ""}
+
+  ${d.pagamenti.length ? `${sec("Pagamenti")}<div class="card">${hbars(d.pagamenti, { prev: null, meta: (r) => `<span>${plural(r.conti, "conto", "conti")}</span>` })}</div>` : ""}
+
+  ${sec("Conti della giornata", plural(k.conti, "conto", "conti"))}
+  <div class="card pad0">${contiList(d.conti, { limit: 25 })}</div>`;
+
+  if (d.orari.length) {
+    const hours = [];
+    const order = (h) => (h < 5 ? h + 24 : h);
+    const mn = Math.min(...d.orari.map((r) => order(r.ora))), mx = Math.max(...d.orari.map((r) => order(r.ora)));
+    for (let h = mn; h <= mx; h++) hours.push(h);
+    const map = Object.fromEntries(d.orari.map((r) => [order(r.ora), r]));
+    chart($("#cOre"), {
+      type: "bar",
+      data: { labels: hours.map((h) => `${String(h % 24).padStart(2, "0")}`), datasets: [{ label: "Incasso", data: hours.map((h) => map[h]?.incasso || 0), backgroundColor: css("--series-1"), borderRadius: 4, maxBarThickness: 26 }] },
+      options: { maintainAspectRatio: false, scales: { y: { ...gridY, ticks: { ...gridY.ticks, callback: moneyTick } }, x: noGridX },
+        plugins: { tooltip: { callbacks: { title: (it) => `ore ${it[0].label}:00`, label: (c) => ` ${E(c.raw)} · ${map[hours[c.dataIndex]]?.conti || 0} conti` } } } },
+    });
+  }
+}
+
+// ------------------------------------------------------------ pagina: Andamento
+async function viewAndamento(v, alive) {
+  const [dal, al] = period();
+  const d = await api("andamento", { dal, al });
+  if (!alive()) return;
+  destroyCharts(); serieChart = null;
+  const c = d.kpi.cur, p = d.kpi.prev;
+  const vs = (a, b, o) => delta(a, b, o);
+  v.innerHTML = `
+  <div class="card hero">
+    <div class="label">Incasso del periodo</div>
+    <div class="big">${E(c.incasso)}</div>
+    <div class="deltas"><span>${vs(c.incasso, p.incasso, { money: true })} vs anno prima</span><span>${E(p.incasso)} l'anno prima</span></div>
+  </div>
+  <div class="tiles four">
+    ${tile("Coperti", N(c.coperti), vs(c.coperti, p.coperti))}
+    ${tile("Conti", N(c.conti), vs(c.conti, p.conti))}
+    ${tile("Scontrino medio", E(c.scontrino_medio), vs(c.scontrino_medio, p.scontrino_medio))}
+    ${tile("Spesa per coperto", E2(c.per_coperto), vs(c.per_coperto, p.per_coperto))}
+    ${tile("Media al giorno", E(c.media_giorno), vs(c.media_giorno, p.media_giorno))}
+    ${tile("Giorni con vendite", N(c.giorni), `${N(p.giorni)} l'anno prima`)}
+    ${tile("Pizze", N(c.pizze), vs(c.pizze, p.pizze))}
+    ${tile("Incasso netto IVA", E(c.netto), vs(c.netto, p.netto))}
+  </div>
+
+  ${sec("Andamento", { day: "per giorno", week: "per settimana", month: "per mese" }[d.serie.granularity])}
+  <div class="card">
+    <div class="seg" id="metric">${[["incasso", "Incasso"], ["coperti", "Coperti"], ["conti", "Conti"]].map(([k, l]) => `<button data-m="${k}" class="${state.metric === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div class="chart-box" style="margin-top:10px"><canvas id="cSerie"></canvas></div>
+    <div class="legend"><span><i style="background:var(--series-1)"></i>periodo scelto</span><span><i style="background:var(--prev)"></i>anno prima</span></div>
+  </div>
+
+  ${sec("Giorni della settimana", "media per giorno di apertura")}
+  <div class="card"><div class="chart-box small"><canvas id="cDow"></canvas></div></div>
+
+  ${sec("Quando arrivano i conti", "giorno × ora di chiusura")}
+  <div class="card">${heatmapHtml(d.heatmap)}</div>
+
+  ${sec("Pranzo e cena")}
+  <div class="card">${hbars(d.servizi.map((r) => ({ ...r, k: r.k === "n.d." ? "Senza orario" : r.k })), { meta: (r) => `<span>${plural(r.conti, "conto", "conti")}</span><span>${delta(r.incasso, r.prev_incasso, { label: "vs anno prima" })}</span>` })}${prevLegend}</div>
+
+  ${sec("Tavoli, asporto ed eventi")}
+  <div class="card">${hbars(d.canali, { meta: (r) => `<span>${plural(r.conti, "conto", "conti")}</span><span>${delta(r.incasso, r.prev_incasso, { label: "vs anno prima" })}</span>` })}${prevLegend}</div>
+
+  ${sec("Come pagano i clienti")}
+  <div class="card">${hbars(d.pagamenti, { meta: (r) => `<span>${plural(r.conti, "conto", "conti")}</span><span>${delta(r.incasso, r.prev_incasso, { label: "vs anno prima" })}</span>` })}${prevLegend}</div>
+
+  ${sec("Giornate migliori")}
+  <div class="card pad0"><div class="list">${d.top_giorni.map((r) => `<div class="li click" data-day="${r.giorno}"><div class="t">${esc(fmtDay(r.giorno, { weekday: "long", year: true }))}</div><div class="s">${N(r.coperti)} coperti · ${N(r.conti)} conti</div><div class="v">${E(r.incasso)}</div></div>`).join("") || '<div class="empty">Nessun dato</div>'}</div></div>`;
+
+  v.querySelectorAll("[data-day]").forEach((el) => (el.onclick = () => { state.giorno = el.dataset.day; go("oggi"); }));
+  v.querySelectorAll("#metric button").forEach((b) => (b.onclick = () => { state.metric = b.dataset.m; v.querySelectorAll("#metric button").forEach((x) => x.classList.toggle("on", x === b)); drawSerie(d.serie); }));
+  bindHeat(v, d.heatmap);
+  drawSerie(d.serie);
+
+  const dow = Object.fromEntries(d.settimana.map((r) => [r.dow, r]));
+  chart($("#cDow"), {
+    type: "bar",
+    data: { labels: [1, 2, 3, 4, 5, 6, 7].map((i) => GG[i]), datasets: [{ data: [1, 2, 3, 4, 5, 6, 7].map((i) => dow[i]?.incasso_medio || 0), backgroundColor: css("--series-1"), borderRadius: 4, maxBarThickness: 34 }] },
+    options: { maintainAspectRatio: false, scales: { y: { ...gridY, ticks: { ...gridY.ticks, callback: moneyTick } }, x: noGridX },
+      plugins: { tooltip: { callbacks: { title: (it) => GIORNI[it[0].dataIndex + 1], label: (c) => { const r = dow[c.dataIndex + 1]; return r ? [` ${E(r.incasso_medio)} in media`, ` ${dec1.format(r.coperti_medi)} coperti in media`, ` ${r.giorni_aperti} giorni con vendite`] : " nessuna vendita"; } } } } },
+  });
+}
+let serieChart = null;
+function drawSerie(s) {
+  const m = state.metric;
+  const labels = s.points.map((p) => {
+    const dd = parse(p.b);
+    if (s.granularity === "month") return `${MESI[dd.getMonth()]} ${String(dd.getFullYear()).slice(2)}`;
+    if (s.granularity === "week") return `${dd.getDate()} ${MESI[dd.getMonth()]}`;
+    return `${dd.getDate()}/${dd.getMonth() + 1}`;
+  });
+  const fmt = m === "incasso" ? E : N;
+  if (serieChart) { charts.splice(charts.indexOf(serieChart), 1); serieChart.destroy(); }
+  const bar = s.granularity !== "day" || s.points.length <= 14;
+  serieChart = chart($("#cSerie"), {
+    type: bar ? "bar" : "line",
+    data: { labels, datasets: [
+      { label: "Periodo scelto", data: s.points.map((p) => p[m]), backgroundColor: css("--series-1"), borderColor: css("--series-1"), borderWidth: 2, borderRadius: 4, pointRadius: 0, pointHoverRadius: 5, tension: .25, maxBarThickness: 28, order: 1 },
+      { label: "Anno prima", data: s.points.map((p) => p["prev_" + m]), backgroundColor: css("--prev"), borderColor: css("--prev"), borderWidth: 2, borderRadius: 4, pointRadius: 0, pointHoverRadius: 4, tension: .25, maxBarThickness: 28, order: 2, ...(bar ? {} : { borderDash: [5, 4] }) },
+    ] },
+    options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+      scales: { y: { ...gridY, beginAtZero: true, ticks: { ...gridY.ticks, callback: m === "incasso" ? moneyTick : (x) => int.format(x) } }, x: noGridX },
+      plugins: { tooltip: { callbacks: {
+        title: (it) => { const p = s.points[it[0].dataIndex]; const dd = parse(p.b); return s.granularity === "month" ? dd.toLocaleDateString("it-IT", { month: "long", year: "numeric" }) : s.granularity === "week" ? `settimana dal ${fmtDay(p.b, { weekday: false })}` : fmtDay(p.b, { weekday: "long" }); },
+        label: (c) => ` ${c.dataset.label}: ${fmt(c.raw)}`,
+      } } } },
+  });
+}
+
+function heatmapHtml(rows) {
+  const order = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 0, 1];
+  const map = {};
+  rows.forEach((r) => (map[`${r.dow}-${r.ora}`] = r));
+  const max = Math.max(1, ...rows.filter((r) => order.includes(r.ora)).map((r) => r.conti));
+  const ramp = ["#e7f0fb", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"];
+  let h = `<div class="heat" style="grid-template-columns: 30px repeat(${order.length}, 1fr)"><div></div>${order.map((o) => `<div class="hl">${o % 3 === 0 || o === 0 ? String(o).padStart(2, "0") : ""}</div>`).join("")}`;
+  for (let dw = 1; dw <= 7; dw++) {
+    h += `<div class="hl row">${GG[dw]}</div>`;
+    for (const o of order) {
+      const r = map[`${dw}-${o}`];
+      const bg = r ? ramp[Math.min(ramp.length - 1, Math.floor((r.conti / max) * (ramp.length - 1) + 0.0001))] : "";
+      h += `<div class="hc" data-k="${dw}-${o}" ${bg ? `style="background:${bg}"` : ""} title="${GIORNI[dw]} ore ${o}: ${r ? r.conti + " conti" : "nessun conto"}"></div>`;
+    }
+  }
+  return `${h}</div><div class="scale">meno <span class="g"></span> più conti</div><div class="heat-info" id="heatinfo">Tocca un quadratino per vedere i dettagli.</div>`;
+}
+function bindHeat(v, rows) {
+  const map = {};
+  rows.forEach((r) => (map[`${r.dow}-${r.ora}`] = r));
+  v.querySelectorAll(".hc").forEach((c) => (c.onclick = () => {
+    const [dw, o] = c.dataset.k.split("-").map(Number);
+    const r = map[c.dataset.k];
+    $("#heatinfo").innerHTML = `<b>${GIORNI[dw]}, ore ${String(o).padStart(2, "0")}–${String((o + 1) % 24).padStart(2, "0")}</b>: ${r ? `${N(r.conti)} conti, ${E(r.incasso)}` : "nessun conto"}`;
+  }));
+}
+
+// ------------------------------------------------------------ pagina: Menù
+async function viewMenu(v, alive) {
+  const [dal, al] = period();
+  const d = await api("menu", { dal, al, categoria: state.menuCat });
+  if (!alive()) return;
+  destroyCharts(); serieChart = null;
+  const cats = d.categorie;
+  const piatti = [...d.piatti];
+  const sorters = {
+    incasso: (a, b) => b.incasso - a.incasso,
+    qta: (a, b) => b.qta - a.qta,
+    crescita: (a, b) => (b.qta - b.prev_qta) - (a.qta - a.prev_qta),
+    calo: (a, b) => (a.qta - a.prev_qta) - (b.qta - b.prev_qta),
+  };
+  const real = piatti.filter((p) => !["Coperto", "Senza articolo"].includes(p.categoria));
+  piatti.sort(sorters[state.menuSort]);
+  v.innerHTML = `
+  ${sec("Categorie", "incasso IVA inclusa")}
+  <div class="card">${hbars(cats.filter((c) => c.incasso), { click: true, meta: (r) => `<span>${dec1.format(r.qta)} pz</span><span>${delta(r.incasso, r.prev_incasso, { label: "vs anno prima" })}</span>` })}${prevLegend}</div>
+
+  ${sec("Piatti e prodotti")}
+  <div class="chips" id="cats" style="padding-top:0">${[[null, "Tutti"], ...cats.map((c) => [c.k, c.k])].map(([k, l]) => `<button class="chip ${state.menuCat === k ? "on" : ""}" data-c="${esc(k ?? "")}">${esc(l)}</button>`).join("")}</div>
+  <div class="seg" id="msort" style="margin:6px 0 10px">${[["incasso", "Incasso"], ["qta", "Quantità"], ["crescita", "In crescita"], ["calo", "In calo"]].map(([k, l]) => `<button data-s="${k}" class="${state.menuSort === k ? "on" : ""}">${l}</button>`).join("")}</div>
+  <div class="card pad0" id="plist"></div>
+
+  ${sec("Matrice del menù", state.menuCat ? esc(state.menuCat) : "per categoria")}
+  <p class="note">Ogni piatto è messo a confronto con gli altri della sua categoria: quanto si vende (quantità) e quanto rende (prezzo medio incassato).</p>
+  <div class="quad">${quadrants(real)}</div>
+
+  ${sec("Mai venduti nel periodo", `${d.non_venduti.length} articoli`)}
+  <p class="note">Articoli visibili sul touch, con un prezzo, che nel periodo non sono mai stati battuti.</p>
+  <div class="card pad0"><div class="list">${d.non_venduti.map((r) => `<div class="li"><div class="t">${esc(r.piatto)}</div><div class="s">${esc(r.categoria || "")}</div><div class="v">${E2(r.prezzo)}</div></div>`).join("") || '<div class="empty">Tutti gli articoli sono stati venduti almeno una volta</div>'}</div></div>`;
+
+  const renderList = (limit) => {
+    const rows = piatti.filter((r) => r.qta || r.prev_qta);
+    $("#plist").innerHTML = `<div class="list">${rows.slice(0, limit).map((r) => `<div class="li"><div class="t">${esc(r.k)}</div>
+      <div class="s">${dec1.format(r.qta)} pz${r.prezzo_medio ? ` · ${E2(r.prezzo_medio)} medi` : ""} · ${delta(r.qta, r.prev_qta, { label: "pz vs anno prima" }) || "anno prima: 0"}</div>
+      <div class="v">${E(r.incasso)}<small>${esc(r.categoria)}</small></div></div>`).join("") || '<div class="empty">Nessuna vendita</div>'}</div>${rows.length > limit ? `<button class="more">Mostra tutti (${rows.length})</button>` : ""}`;
+    const m = $("#plist .more");
+    if (m) m.onclick = () => renderList(1000);
+  };
+  renderList(20);
+
+  v.querySelectorAll(".bar-row.click").forEach((el) => (el.onclick = () => { state.menuCat = cats.filter((c) => c.incasso)[+el.dataset.i].k; show(); }));
+  v.querySelectorAll("#cats .chip").forEach((b) => (b.onclick = () => { state.menuCat = b.dataset.c || null; show(); }));
+  v.querySelectorAll("#msort button").forEach((b) => (b.onclick = () => { state.menuSort = b.dataset.s; piatti.sort(sorters[state.menuSort]); v.querySelectorAll("#msort button").forEach((x) => x.classList.toggle("on", x === b)); renderList(20); }));
+}
+function quadrants(rows) {
+  const byCat = {};
+  rows.filter((r) => r.qta > 0 && r.prezzo_medio > 0).forEach((r) => (byCat[r.categoria] ||= []).push(r));
+  const q = { star: [], horse: [], puzzle: [], dog: [] };
+  Object.values(byCat).forEach((list) => {
+    if (list.length < 3) return;
+    const avgQ = list.reduce((s, r) => s + r.qta, 0) / list.length;
+    const avgP = list.reduce((s, r) => s + r.incasso, 0) / list.reduce((s, r) => s + r.qta, 0);
+    list.forEach((r) => {
+      const pop = r.qta >= avgQ * 0.7, ric = r.prezzo_medio >= avgP;
+      q[pop && ric ? "star" : pop ? "horse" : ric ? "puzzle" : "dog"].push(r);
+    });
+  });
+  const box = (title, desc, list) => `<div class="card"><h3>${title}</h3><p>${desc}</p><ul>${list.sort((a, b) => b.incasso - a.incasso).slice(0, 8).map((r) => `<li>${esc(r.k.replace(/^[A-ZÀ-Ü ]+ - /, ""))}</li>`).join("") || "<li>—</li>"}</ul></div>`;
+  return box("⭐ Stelle", "si vendono tanto e rendono bene: da tenere in vista", q.star)
+    + box("🐴 Cavalli da tiro", "si vendono tanto ma rendono meno: valuta il prezzo", q.horse)
+    + box("❓ Enigmi", "rendono bene ma si vendono poco: da proporre di più", q.puzzle)
+    + box("🐢 Da ripensare", "si vendono poco e rendono poco", q.dog);
+}
+
+// ------------------------------------------------------------ pagina: Costi
+async function viewCosti(v, alive) {
+  const [dal, al] = period();
+  const d = await api("costi", { dal, al });
+  if (!alive()) return;
+  destroyCharts(); serieChart = null;
+  const ratio = d.incassi_netto ? d.cur.netto / d.incassi_netto : null;
+  v.innerHTML = `
+  <div class="card hero">
+    <div class="label">Fatture fornitori del periodo (imponibile)</div>
+    <div class="big">${E(d.cur.netto)}</div>
+    <div class="deltas"><span>${delta(d.cur.netto, d.prev.netto, { invert: true, money: true })} vs anno prima</span><span>${N(d.cur.fatture)} fatture</span></div>
+  </div>
+  <div class="tiles">
+    ${tile("Incassi netti IVA", E(d.incassi_netto), "vendite al banco")}
+    ${tile("Costi su incassi", ratio == null ? "—" : pct0.format(ratio), "fatture ÷ incassi netti")}
+    ${tile("Differenza indicativa", E(d.incassi_netto - d.cur.netto), "incassi − fatture")}
+    ${tile("Fatture con IVA", E(d.cur.tot), delta(d.cur.tot, d.prev.tot, { invert: true }))}
+  </div>
+  <p class="note">Conta solo le fatture registrate in Easyfatt: stipendi, contributi, F24 e spese non registrate non ci sono. La differenza è un'indicazione, non un bilancio.</p>
+
+  ${sec("Incassi e costi per mese", "ultimi 12 mesi, senza IVA")}
+  <div class="card"><div class="chart-box"><canvas id="cMesi"></canvas></div>
+    <div class="legend"><span><i class="box" style="background:var(--series-1)"></i>incassi netti</span><span><i class="box" style="background:var(--series-2)"></i>fatture fornitori</span></div></div>
+
+  ${sec("Fornitori", `${d.fornitori.length} nel periodo`)}
+  <div class="card">${hbars(d.fornitori.slice(0, 15), { val: "netto", prev: "prev_netto", meta: (r) => `<span>${N(r.fatture)} fatture</span><span>${delta(r.netto, r.prev_netto, { invert: true, label: "vs anno prima" })}</span>` })}${prevLegend}</div>
+
+  ${sec("Fatture da pagare", d.da_pagare.length ? E(d.da_pagare.reduce((s, r) => s + r.dasaldare, 0)) : "")}
+  <div class="card pad0"><div class="list">${d.da_pagare.map((r) => `<div class="li"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.dasaldare)}</div></div>`).join("") || '<div class="empty">Nessuna fattura risulta da pagare</div>'}</div></div>
+
+  ${sec("Ultime fatture")}
+  <div class="card pad0"><div class="list">${d.ultime.map((r) => `<div class="li"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.tot)}<small>${E2(r.netto)} imp.</small></div></div>`).join("") || '<div class="empty">Nessuna fattura nel periodo</div>'}</div></div>`;
+
+  chart($("#cMesi"), {
+    type: "bar",
+    data: { labels: d.mesi.map((r) => { const x = parse(r.mese); return `${MESI[x.getMonth()]} ${String(x.getFullYear()).slice(2)}`; }), datasets: [
+      { label: "Incassi netti", data: d.mesi.map((r) => r.incassi_netto), backgroundColor: css("--series-1"), borderRadius: 4, maxBarThickness: 22 },
+      { label: "Fatture fornitori", data: d.mesi.map((r) => r.costi_netto), backgroundColor: css("--series-2"), borderRadius: 4, maxBarThickness: 22 },
+    ] },
+    options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false }, datasets: { bar: { categoryPercentage: .7, barPercentage: .9 } },
+      scales: { y: { ...gridY, ticks: { ...gridY.ticks, callback: moneyTick } }, x: noGridX },
+      plugins: { tooltip: { callbacks: { label: (c) => ` ${c.dataset.label}: ${E(c.raw)}`, footer: (it) => { const a = it[0]?.raw || 0, b = it[1]?.raw || 0; return a ? `Fatture = ${pct0.format(b / a)} degli incassi` : ""; } } } } },
+  });
+}
+
+// ------------------------------------------------------------ pagina: Altro
+async function viewAltro(v, alive) {
+  const [dal, al] = period();
+  const d = await api("altro", { dal, al });
+  if (!alive()) return;
+  destroyCharts(); serieChart = null;
+  const m = d.meta || {};
+  const totCred = d.crediti.reduce((s, r) => s + (r.dasaldare || 0), 0);
+  v.innerHTML = `
+  ${sec("Cerca un conto", "nel periodo scelto")}
+  <input class="search" id="q" type="search" placeholder="Tavolo, cliente, evento o numero…" autocomplete="off">
+  <div class="card pad0" id="qres"><div class="empty">Scrivi per cercare, oppure lascia vuoto e premi invio per vedere tutti i conti del periodo.</div></div>
+
+  ${sec("Eventi e ricorrenze", `${d.eventi.length} nel periodo`)}
+  <div class="card pad0"><div class="list">${d.eventi.map((r) => `<div class="li click" data-doc="${r.iddoc}"><div class="t">${esc(r.cliente.replace(/^z ?- ?/i, ""))}</div><div class="s">${esc(fmtDay(r.giorno, { year: true }))}${r.coperti ? ` · ${N(r.coperti)} persone` : ""}${r.coperti ? ` · ${E2(r.tot / r.coperti)} a persona` : ""}</div><div class="v">${E(r.tot)}</div></div>`).join("") || '<div class="empty">Nessun evento nel periodo</div>'}</div></div>
+  <p class="note">Sono eventi i conti intestati a un nome che inizia con “Z -”, come fate già in Easyfatt.</p>
+
+  ${d.camere.length ? `${sec("Camere", "incasso per mese")}<div class="card"><div class="chart-box small"><canvas id="cCamere"></canvas></div></div>` : ""}
+
+  ${sec("Conti da saldare", d.crediti.length ? E(totCred) : "")}
+  <div class="card pad0">${d.crediti.length ? contiListWithDay(d.crediti) : '<div class="empty">Nessun conto risulta da saldare</div>'}</div>
+
+  ${sec("Aggiornamento dei dati")}
+  <div class="card">
+    <div class="li" style="padding:0 0 8px;border:0"><div class="t">Ultima copia dell'archivio</div><div class="s">${m.versione_archivio ? esc(new Date(m.versione_archivio).toLocaleString("it-IT")) : "—"} (caricata da Easyfatt su Drive)</div></div>
+    <div class="li" style="padding:8px 0;"><div class="t">Ultimo aggiornamento della webapp</div><div class="s">${m.ultimo_sync ? esc(new Date(m.ultimo_sync).toLocaleString("it-IT")) : "—"} · controllo ogni 5 minuti</div></div>
+    <div class="li" style="padding:8px 0 0;"><div class="t">Dati disponibili</div><div class="s">dal ${m.primo_giorno ? esc(fmtDay(m.primo_giorno, { weekday: false, year: true })) : "—"} al ${m.ultimo_giorno ? esc(fmtDay(m.ultimo_giorno, { weekday: false, year: true })) : "—"}</div></div>
+  </div>
+
+  ${sec("Come leggere i numeri")}
+  <div class="card" style="font-size:13.5px;color:var(--text-2)">
+    <p style="margin-top:0"><b>Incasso</b>: totale dei conti di vendita al banco, IVA inclusa.</p>
+    <p><b>Giornata</b>: i conti chiusi dopo mezzanotte (fino alle 5) contano per la sera prima.</p>
+    <p><b>Pranzo / cena</b>: in base all'ora di stampa del conto (prima delle 17 = pranzo).</p>
+    <p><b>Coperti</b>: stima dalle righe “COPERTO” e dai menù a persona. Se un conto non ha né coperto né menù, non conta coperti.</p>
+    <p><b>Confronto</b>: sempre con lo stesso periodo dell'anno prima; per periodi fino a un mese si confrontano gli stessi giorni della settimana.</p>
+    <p style="margin-bottom:0">I dati sono in sola lettura: la webapp non modifica mai l'archivio di Easyfatt.</p>
+  </div>
+  <p style="text-align:center;margin:18px 0"><a class="btn" href="/logout">Esci</a></p>`;
+
+  const q = $("#q");
+  let timer;
+  const search = async () => {
+    const term = q.value.trim();
+    $("#qres").classList.add("loading");
+    try {
+      const rows = await api("conti", { dal, al, q: term });
+      $("#qres").innerHTML = contiListWithDay(rows);
+    } catch (e) { $("#qres").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+    $("#qres").classList.remove("loading");
+  };
+  q.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { if (q.value.trim().length >= 2) search(); }, 300); };
+  q.onkeydown = (e) => { if (e.key === "Enter") { clearTimeout(timer); search(); q.blur(); } };
+
+  if (d.camere.length) {
+    chart($("#cCamere"), {
+      type: "bar",
+      data: { labels: d.camere.map((r) => { const x = parse(r.mese); return `${MESI[x.getMonth()]} ${String(x.getFullYear()).slice(2)}`; }), datasets: [{ data: d.camere.map((r) => r.incasso), backgroundColor: css("--series-1"), borderRadius: 4, maxBarThickness: 28 }] },
+      options: { maintainAspectRatio: false, scales: { y: { ...gridY, ticks: { ...gridY.ticks, callback: moneyTick } }, x: noGridX },
+        plugins: { tooltip: { callbacks: { label: (c) => ` ${E(c.raw)} · ${dec1.format(d.camere[c.dataIndex].qta)} notti/righe` } } } },
+    });
+  }
+}
+function contiListWithDay(rows) {
+  if (!rows.length) return `<div class="empty">Nessun conto trovato</div>`;
+  return `<div class="list">${rows.map((r) => `<div class="li click" data-doc="${r.iddoc}">
+    <div class="t">${esc(r.cliente || "Senza nome")}</div>
+    <div class="s">${esc(fmtDay(r.giorno, { year: true }))}${r.ts ? " · " + hhmm(r.ts) : ""} · ${esc(r.pagamento)}${r.coperti ? ` · ${N(r.coperti)} cop.` : ""}</div>
+    <div class="v">${E2(r.tot)}</div></div>`).join("")}</div>${rows.length >= 200 ? '<div class="empty">Mostro i 200 conti più recenti: restringi la ricerca o il periodo.</div>' : ""}`;
+}
+
+// ------------------------------------------------------------ navigazione
+const VIEWS = { oggi: ["Oggi", viewOggi], andamento: ["Andamento", viewAndamento], menu: ["Menù", viewMenu], costi: ["Costi", viewCosti], altro: ["Altro", viewAltro] };
+let seq = 0;
+async function show() {
+  const my = ++seq;
+  const [title, fn] = VIEWS[state.tab];
+  $("#title").textContent = title;
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === state.tab));
+  renderPeriodBar();
+  const v = $("#view");
+  v.classList.add("loading");
+  if (!v.innerHTML.trim()) v.innerHTML = `<div class="empty">Carico i dati…</div>`;
+  try {
+    await fn(v, () => my === seq);
+  } catch (e) {
+    if (my !== seq) return;
+    if (e.message !== "login") v.innerHTML = `<div class="err">Non riesco a caricare i dati (${esc(e.message)}). Riprova tra poco.</div>`;
+  } finally {
+    if (my === seq) v.classList.remove("loading");
+  }
+}
+function go(tab) {
+  state.tab = tab;
+  if (location.hash !== "#" + tab) history.replaceState(null, "", "#" + tab);
+  window.scrollTo(0, 0);
+  show();
+}
+document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => go(t.dataset.tab)));
+window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (VIEWS[h] && h !== state.tab) go(h); });
+
+async function loadSync() {
+  try {
+    const m = await api("meta");
+    if (m.ultimo_sync) {
+      const d = new Date(m.ultimo_sync);
+      const mins = Math.round((Date.now() - d) / 60000);
+      $("#sync").innerHTML = `aggiornato<br>${mins < 60 ? `${Math.max(mins, 0)} min fa` : d.toLocaleString("it-IT", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
+    }
+  } catch { /* non bloccante */ }
+}
+
+const start = location.hash.slice(1);
+state.tab = VIEWS[start] ? start : "oggi";
+show();
+loadSync();
+setInterval(loadSync, 120000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadSync(); } });
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+})();

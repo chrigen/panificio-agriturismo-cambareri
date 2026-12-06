@@ -210,6 +210,15 @@ def mirror(path, ods, database_url):
                                 sql.SQL(", ").join(sql.Identifier(x) for x in cols_pk),
                             )
                         )
+                # indici utili alle statistiche (collegamenti fra documenti, righe e articoli)
+                for c in cols:
+                    cn = c["name"].lower()
+                    if cn in ("iddoc", "idarticoloscaricato", "idanagr", "data") and c["name"] not in pk:
+                        cur.execute(
+                            sql.SQL("CREATE INDEX ON {}.{} ({})").format(
+                                sql.Identifier(STAGING), sql.Identifier(tname), sql.Identifier(cn)
+                            )
+                        )
                 summary["per_table"][tname] = n
                 summary["tables"] += 1
                 summary["rows"] += n

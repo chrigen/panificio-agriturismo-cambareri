@@ -1,0 +1,301 @@
+"""Webapp statistiche dell'Agriturismo L'Antico Carro (dati Easyfatt, sola lettura)."""
+import datetime as dt
+import decimal
+import hashlib
+import hmac
+import json
+import os
+import time
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+
+from . import queries as Q
+
+TZ = ZoneInfo("Europe/Rome")
+STATIC = Path(__file__).parent / "static"
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
+PREVIEW_TOKEN = os.environ.get("PREVIEW_TOKEN", "")
+SECRET = (os.environ.get("SECRET_KEY") or hashlib.sha256(("ac:" + APP_PASSWORD).encode()).hexdigest()).encode()
+COOKIE = "ac_sess"
+SESSION_DAYS = 90
+
+pool = ConnectionPool(os.environ["DATABASE_URL"], min_size=1, max_size=4, open=False,
+                      kwargs={"row_factory": dict_row, "autocommit": False})
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.on_event("startup")
+def _open():
+    pool.open(wait=False)
+
+
+class DB:
+    """Connessione in transazione di sola lettura."""
+
+    def __init__(self, conn):
+        self.c = conn
+
+    def all(self, sql, params):
+        with self.c.cursor() as cur:
+            cur.execute(sql, params)
+            return [dict(r) for r in cur.fetchall()]
+
+    def one(self, sql, params):
+        rows = self.all(sql, params)
+        return rows[0] if rows else None
+
+
+def run(fn, *args):
+    with pool.connection() as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        conn.execute("SET LOCAL statement_timeout = '20s'")
+        try:
+            return fn(DB(conn), *args)
+        finally:
+            conn.rollback()
+
+
+# ---------------------------------------------------------------- cache
+
+_cache = {}
+_version = {"v": None, "checked": 0.0}
+
+
+def data_version():
+    """Cambia a ogni sincronizzazione riuscita: invalida la cache."""
+    now = time.time()
+    if now - _version["checked"] > 30:
+        def q(db):
+            r = db.one("SELECT max(id) AS v FROM sync_meta.runs WHERE status = 'ok'", {})
+            return r["v"]
+        _version["v"] = run(q)
+        _version["checked"] = now
+    return _version["v"]
+
+
+def cached(key, fn):
+    v = data_version()
+    hit = _cache.get(key)
+    if hit and hit[0] == v:
+        return hit[1]
+    val = fn()
+    if len(_cache) > 500:
+        _cache.clear()
+    _cache[key] = (v, val)
+    return val
+
+
+# ---------------------------------------------------------------- json
+
+def _default(o):
+    if isinstance(o, decimal.Decimal):
+        return float(o)
+    if isinstance(o, (dt.date, dt.datetime)):
+        return o.isoformat()
+    raise TypeError(type(o))
+
+
+def js(data):
+    return Response(json.dumps(data, default=_default, ensure_ascii=False), media_type="application/json",
+                    headers={"Cache-Control": "no-store"})
+
+
+# ---------------------------------------------------------------- accesso
+
+def _sign(exp):
+    return hmac.new(SECRET, f"ok:{exp}".encode(), hashlib.sha256).hexdigest()
+
+
+def authorized(request: Request):
+    if PREVIEW_TOKEN and hmac.compare_digest(request.headers.get("x-preview-token", ""), PREVIEW_TOKEN):
+        return True
+    raw = request.cookies.get(COOKIE, "")
+    try:
+        exp, sig = raw.split(".", 1)
+        return int(exp) > time.time() and hmac.compare_digest(sig, _sign(exp))
+    except ValueError:
+        return False
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    path = request.url.path
+    public = path in ("/login", "/manifest.webmanifest", "/sw.js", "/healthz") or path.startswith("/static/")
+    if not public and not authorized(request):
+        if path.startswith("/api/"):
+            return JSONResponse({"error": "login"}, status_code=401)
+        return RedirectResponse("/login", status_code=303)
+    resp = await call_next(request)
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return resp
+
+
+LOGIN_HTML = (STATIC / "login.html").read_text(encoding="utf-8")
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(err: int = 0):
+    msg = ""
+    if not APP_PASSWORD:
+        msg = "Accesso non ancora configurato: imposta la variabile APP_PASSWORD su Railway."
+    elif err:
+        msg = "Password non corretta."
+    return LOGIN_HTML.replace("{{MSG}}", msg)
+
+
+_fails = {"n": 0, "until": 0.0}
+
+
+@app.post("/login")
+def login(password: str = Form("")):
+    if time.time() < _fails["until"]:
+        time.sleep(1)
+        return RedirectResponse("/login?err=1", status_code=303)
+    if APP_PASSWORD and hmac.compare_digest(password.encode(), APP_PASSWORD.encode()):
+        _fails["n"] = 0
+        exp = str(int(time.time()) + SESSION_DAYS * 86400)
+        resp = RedirectResponse("/", status_code=303)
+        resp.set_cookie(COOKIE, f"{exp}.{_sign(exp)}", max_age=SESSION_DAYS * 86400,
+                        httponly=True, secure=True, samesite="lax")
+        return resp
+    _fails["n"] += 1
+    if _fails["n"] >= 5:
+        _fails["until"] = time.time() + 60
+        _fails["n"] = 0
+    time.sleep(0.5)
+    return RedirectResponse("/login?err=1", status_code=303)
+
+
+@app.get("/logout")
+def logout():
+    resp = RedirectResponse("/login", status_code=303)
+    resp.delete_cookie(COOKIE)
+    return resp
+
+
+# ---------------------------------------------------------------- pagine
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+def sw():
+    return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+# ---------------------------------------------------------------- api
+
+def _date(s, default):
+    if not s:
+        return default
+    try:
+        return dt.date.fromisoformat(s)
+    except ValueError:
+        raise HTTPException(400, "data non valida")
+
+
+def _range(dal, al):
+    today = dt.datetime.now(TZ).date()
+    a = _date(al, today)
+    d = _date(dal, a - dt.timedelta(days=29))
+    if d > a:
+        d, a = a, d
+    if (a - d).days > 366 * 8:
+        raise HTTPException(400, "periodo troppo lungo")
+    return d, a
+
+
+@app.get("/api/meta")
+def api_meta():
+    return js(cached("meta", lambda: run(Q.meta)))
+
+
+@app.get("/api/oggi")
+def api_oggi(giorno: str = None):
+    today = dt.datetime.now(TZ).date()
+    if giorno:
+        g = _date(giorno, today)
+    else:
+        g = cached(f"last:{today}", lambda: run(Q.ultimo_giorno_con_vendite, today)) or today
+    return js(cached(f"oggi:{g}", lambda: run(Q.oggi, g)))
+
+
+@app.get("/api/andamento")
+def api_andamento(dal: str = None, al: str = None):
+    d, a = _range(dal, al)
+
+    def build(db):
+        return {
+            "dal": d, "al": a,
+            "kpi": Q.kpi_with_prev(db, d, a),
+            "serie": Q.series(db, d, a),
+            "settimana": Q.weekdays(db, d, a),
+            "heatmap": Q.heatmap(db, d, a),
+            "servizi": Q.breakdown(db, d, a, "servizio"),
+            "canali": Q.breakdown(db, d, a, "canale"),
+            "pagamenti": Q.breakdown(db, d, a, "pagamento"),
+            "top_giorni": Q.top_days(db, d, a),
+        }
+    return js(cached(f"and:{d}:{a}", lambda: run(build)))
+
+
+@app.get("/api/menu")
+def api_menu(dal: str = None, al: str = None, categoria: str = None):
+    d, a = _range(dal, al)
+
+    def build(db):
+        return {"dal": d, "al": a, "categorie": Q.categorie(db, d, a),
+                "piatti": Q.piatti(db, d, a, categoria), "non_venduti": Q.non_venduti(db, d, a)}
+    return js(cached(f"menu:{d}:{a}:{categoria}", lambda: run(build)))
+
+
+@app.get("/api/costi")
+def api_costi(dal: str = None, al: str = None):
+    d, a = _range(dal, al)
+    return js(cached(f"costi:{d}:{a}", lambda: run(Q.costi, d, a)))
+
+
+@app.get("/api/conti")
+def api_conti(dal: str = None, al: str = None, q: str = None, canale: str = None):
+    d, a = _range(dal, al)
+    q = (q or "").strip()[:60] or None
+    return js(run(Q.conti, d, a, q, canale))
+
+
+@app.get("/api/conto/{iddoc}")
+def api_conto(iddoc: int):
+    r = run(Q.conto, iddoc)
+    if not r:
+        raise HTTPException(404, "conto non trovato")
+    return js(r)
+
+
+@app.get("/api/altro")
+def api_altro(dal: str = None, al: str = None):
+    d, a = _range(dal, al)
+
+    def build(db):
+        return {"dal": d, "al": a, "eventi": Q.eventi(db, d, a), "camere": Q.camere(db, d, a),
+                "crediti": Q.crediti(db), "meta": Q.meta(db)}
+    return js(cached(f"altro:{d}:{a}", lambda: run(build)))

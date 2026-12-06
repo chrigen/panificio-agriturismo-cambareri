@@ -1,0 +1,389 @@
+"""Query di sola lettura sui dati di Easyfatt copiati in Postgres (schema `easyfatt`).
+
+Definizioni usate in tutta la webapp:
+- conto            = documento "Vendita al banco" (tipodoc 'B')
+- incasso          = totale documento IVA inclusa (totdoc)
+- giorno           = giornata di servizio: i conti chiusi fra mezzanotte e le 5
+                     contano per la sera prima
+- servizio         = Pranzo se il conto è stampato fra le 5 e le 17, altrimenti Cena
+- coperti (stima)  = per conto, il massimo fra le righe COPERTO e i menù a persona
+- canale           = Tavoli / Asporto / Eventi ("Z - ...") / Altri clienti
+- costi            = fatture fornitori registrate (tipodoc 'U', note di credito 'V'), imponibile
+"""
+import datetime as dt
+
+DOCS = """
+docs AS (
+  SELECT d.iddoc, d.num, d.data, d.dataorastampa AS ts,
+         COALESCE(d.totdoc, 0)::float8 AS tot,
+         COALESCE(d.totnetto, 0)::float8 AS netto,
+         CASE WHEN d.dataorastampa IS NOT NULL AND extract(hour FROM d.dataorastampa) < 5
+                   AND d.dataorastampa::date = d.data
+              THEN d.data - 1 ELSE d.data END AS giorno,
+         CASE WHEN d.dataorastampa IS NULL THEN 'n.d.'
+              WHEN extract(hour FROM d.dataorastampa) >= 5 AND extract(hour FROM d.dataorastampa) < 17 THEN 'Pranzo'
+              ELSE 'Cena' END AS servizio,
+         btrim(COALESCE(d.anagr_nome, '')) AS cliente,
+         COALESCE(NULLIF(btrim(d.pagamento), ''), 'Non indicato') AS pagamento,
+         CASE WHEN btrim(d.anagr_nome) ILIKE 'tavolo%%' THEN 'Tavoli'
+              WHEN btrim(d.anagr_nome) ILIKE 'asporto%%' THEN 'Asporto'
+              WHEN btrim(d.anagr_nome) ~* '^z ?-' THEN 'Eventi'
+              ELSE 'Altri clienti' END AS canale,
+         COALESCE(d.pagam_saldato, 1) AS saldato,
+         COALESCE(d.pagam_importodasaldare, 0)::float8 AS dasaldare
+  FROM easyfatt.tdoctestate d
+  WHERE d.tipodoc = 'B'
+)"""
+
+# righe dei conti selezionati in `sel`
+RIGHE = """
+righe AS (
+  SELECT r.iddoc, r.idarticoloscaricato AS idart, s.giorno,
+         COALESCE(NULLIF(btrim(r."desc"), ''), a."desc", 'Importo senza descrizione') AS piatto,
+         CASE WHEN upper(COALESCE(r."desc", a."desc", '')) LIKE 'COPERT%%' THEN 'Coperto'
+              WHEN a.idarticolo IS NULL THEN 'Senza articolo'
+              ELSE COALESCE(initcap(lower(btrim(a.nomecategoria))), 'Senza categoria') END AS categoria,
+         COALESCE(r.qta, 0)::float8 AS qta,
+         COALESCE(r.importoivatoriga, 0)::float8 AS importo
+  FROM easyfatt.tdocrighe r
+  JOIN sel s ON s.iddoc = r.iddoc
+  LEFT JOIN easyfatt.tarticoli a ON a.idarticolo = r.idarticoloscaricato
+)"""
+
+COPERTI = """
+cop AS (
+  SELECT iddoc,
+         GREATEST(SUM(qta) FILTER (WHERE upper(piatto) LIKE 'COPERT%%'),
+                  SUM(qta) FILTER (WHERE categoria = 'Menù Fisso' AND piatto ~* '^men[uù]')) AS coperti
+  FROM righe GROUP BY iddoc
+)"""
+
+
+def sel(cond="giorno BETWEEN %(dal)s AND %(al)s"):
+    return f"sel AS (SELECT * FROM docs WHERE {cond})"
+
+
+def with_(*parts):
+    return "WITH " + ",\n".join(parts) + "\n"
+
+
+def prev_range(dal, al):
+    """Periodo di confronto: stesso periodo dell'anno prima.
+    Fino a un mese si allinea il giorno della settimana (-364 giorni)."""
+    days = (al - dal).days
+    if days <= 31:
+        return dal - dt.timedelta(days=364), al - dt.timedelta(days=364), "364 days"
+    try:
+        return dal.replace(year=dal.year - 1), al.replace(year=al.year - 1), "1 year"
+    except ValueError:  # 29 febbraio
+        return dal - dt.timedelta(days=365), al - dt.timedelta(days=365), "1 year"
+
+
+def granularity(dal, al):
+    days = (al - dal).days + 1
+    if days <= 45:
+        return "day"
+    if days <= 200:
+        return "week"
+    return "month"
+
+
+# ---------------------------------------------------------------- query di base
+
+def kpi(db, dal, al):
+    sql = with_(DOCS, sel(), RIGHE, COPERTI) + """
+    SELECT count(*) AS conti,
+           COALESCE(sum(tot), 0) AS incasso,
+           COALESCE(sum(netto), 0) AS netto,
+           COALESCE(sum(c.coperti), 0) AS coperti,
+           count(DISTINCT giorno) AS giorni,
+           COALESCE(sum(tot) FILTER (WHERE servizio = 'Pranzo'), 0) AS pranzo,
+           COALESCE(sum(tot) FILTER (WHERE servizio = 'Cena'), 0) AS cena,
+           COALESCE(sum(tot) FILTER (WHERE servizio = 'n.d.'), 0) AS nd,
+           COALESCE(sum(c.coperti) FILTER (WHERE servizio = 'Pranzo'), 0) AS coperti_pranzo,
+           COALESCE(sum(c.coperti) FILTER (WHERE servizio = 'Cena'), 0) AS coperti_cena,
+           (SELECT COALESCE(sum(qta), 0) FROM righe WHERE categoria = 'Pizze') AS pizze
+    FROM sel LEFT JOIN cop c USING (iddoc)
+    """
+    row = db.one(sql, {"dal": dal, "al": al})
+    k = dict(row)
+    k["scontrino_medio"] = k["incasso"] / k["conti"] if k["conti"] else None
+    k["per_coperto"] = k["incasso"] / k["coperti"] if k["coperti"] else None
+    k["media_giorno"] = k["incasso"] / k["giorni"] if k["giorni"] else None
+    return k
+
+
+def kpi_with_prev(db, dal, al):
+    pdal, pal, _ = prev_range(dal, al)
+    return {"cur": kpi(db, dal, al), "prev": kpi(db, pdal, pal),
+            "prev_dal": pdal.isoformat(), "prev_al": pal.isoformat()}
+
+
+def series(db, dal, al):
+    g = granularity(dal, al)
+    pdal, pal, shift = prev_range(dal, al)
+    sql = with_(DOCS, sel(), RIGHE, COPERTI) + f"""
+    SELECT date_trunc('{g}', giorno)::date AS b, sum(tot) AS incasso, count(*) AS conti,
+           COALESCE(sum(c.coperti), 0) AS coperti
+    FROM sel LEFT JOIN cop c USING (iddoc) GROUP BY 1 ORDER BY 1
+    """
+    cur = db.all(sql, {"dal": dal, "al": al})
+    sql_prev = with_(DOCS, sel(), RIGHE, COPERTI) + f"""
+    SELECT date_trunc('{g}', (giorno + interval '{shift}')::date)::date AS b, sum(tot) AS incasso,
+           count(*) AS conti, COALESCE(sum(c.coperti), 0) AS coperti
+    FROM sel LEFT JOIN cop c USING (iddoc) GROUP BY 1 ORDER BY 1
+    """
+    prev = db.all(sql_prev, {"dal": pdal, "al": pal})
+    # tutte le date del periodo, anche quelle senza vendite (giorno di chiusura = 0)
+    buckets = db.all(
+        f"SELECT DISTINCT date_trunc('{g}', d)::date AS b FROM generate_series(%(dal)s::date, %(al)s::date, '1 day') d ORDER BY 1",
+        {"dal": dal, "al": al},
+    )
+    cm = {r["b"]: r for r in cur}
+    pm = {r["b"]: r for r in prev}
+    out = []
+    for r in buckets:
+        b = r["b"]
+        c, p = cm.get(b, {}), pm.get(b, {})
+        out.append({
+            "b": b.isoformat(),
+            "incasso": c.get("incasso", 0), "conti": c.get("conti", 0), "coperti": c.get("coperti", 0),
+            "prev_incasso": p.get("incasso", 0), "prev_conti": p.get("conti", 0), "prev_coperti": p.get("coperti", 0),
+        })
+    return {"granularity": g, "points": out}
+
+
+def weekdays(db, dal, al):
+    sql = with_(DOCS, sel(), RIGHE, COPERTI) + """
+    , g AS (SELECT giorno, sum(tot) AS incasso, COALESCE(sum(c.coperti), 0) AS coperti, count(*) AS conti
+            FROM sel LEFT JOIN cop c USING (iddoc) GROUP BY giorno)
+    SELECT extract(isodow FROM giorno)::int AS dow, count(*) AS giorni_aperti,
+           avg(incasso) AS incasso_medio, avg(coperti) AS coperti_medi, sum(incasso) AS incasso
+    FROM g GROUP BY 1 ORDER BY 1
+    """
+    return db.all(sql, {"dal": dal, "al": al})
+
+
+def heatmap(db, dal, al):
+    sql = with_(DOCS, sel()) + """
+    SELECT extract(isodow FROM giorno)::int AS dow, extract(hour FROM ts)::int AS ora,
+           count(*) AS conti, sum(tot) AS incasso
+    FROM sel WHERE ts IS NOT NULL GROUP BY 1, 2 ORDER BY 1, 2
+    """
+    return db.all(sql, {"dal": dal, "al": al})
+
+
+def breakdown(db, dal, al, field):
+    assert field in ("pagamento", "canale", "servizio")
+    pdal, pal, _ = prev_range(dal, al)
+    sql = with_(DOCS, sel()) + f"SELECT {field} AS k, count(*) AS conti, sum(tot) AS incasso FROM sel GROUP BY 1 ORDER BY 3 DESC"
+    cur = db.all(sql, {"dal": dal, "al": al})
+    prev = {r["k"]: r for r in db.all(sql, {"dal": pdal, "al": pal})}
+    for r in cur:
+        r["prev_incasso"] = prev.get(r["k"], {}).get("incasso", 0)
+    return cur
+
+
+def top_days(db, dal, al, n=5):
+    sql = with_(DOCS, sel(), RIGHE, COPERTI) + """
+    SELECT giorno, sum(tot) AS incasso, count(*) AS conti, COALESCE(sum(c.coperti), 0) AS coperti
+    FROM sel LEFT JOIN cop c USING (iddoc) GROUP BY giorno ORDER BY incasso DESC LIMIT %(n)s
+    """
+    return db.all(sql, {"dal": dal, "al": al, "n": n})
+
+
+# ---------------------------------------------------------------- menù
+
+def categorie(db, dal, al):
+    pdal, pal, _ = prev_range(dal, al)
+    sql = with_(DOCS, sel(), RIGHE) + """
+    SELECT categoria AS k, sum(importo) AS incasso, sum(qta) AS qta FROM righe GROUP BY 1 ORDER BY 2 DESC
+    """
+    cur = db.all(sql, {"dal": dal, "al": al})
+    prev = {r["k"]: r for r in db.all(sql, {"dal": pdal, "al": pal})}
+    for r in cur:
+        p = prev.get(r["k"], {})
+        r["prev_incasso"] = p.get("incasso", 0)
+        r["prev_qta"] = p.get("qta", 0)
+    return cur
+
+
+def piatti(db, dal, al, categoria=None, limit=300):
+    pdal, pal, _ = prev_range(dal, al)
+    cond = "WHERE categoria = %(cat)s" if categoria else ""
+    sql = with_(DOCS, sel(), RIGHE) + f"""
+    SELECT piatto AS k, min(categoria) AS categoria, sum(qta) AS qta, sum(importo) AS incasso,
+           count(DISTINCT iddoc) AS conti,
+           CASE WHEN sum(qta) > 0 THEN sum(importo) / sum(qta) END AS prezzo_medio
+    FROM righe {cond} GROUP BY piatto ORDER BY incasso DESC NULLS LAST LIMIT %(lim)s
+    """
+    p = {"dal": dal, "al": al, "cat": categoria, "lim": limit}
+    cur = db.all(sql, p)
+    prev = {r["k"]: r for r in db.all(sql, {**p, "dal": pdal, "al": pal, "lim": 2000})}
+    for r in cur:
+        q = prev.get(r["k"], {})
+        r["prev_qta"] = q.get("qta", 0)
+        r["prev_incasso"] = q.get("incasso", 0)
+    return cur
+
+
+def non_venduti(db, dal, al):
+    """Articoli del touch che nel periodo non sono mai stati venduti."""
+    sql = with_(DOCS, sel(), RIGHE) + """
+    SELECT a."desc" AS piatto, initcap(lower(btrim(a.nomecategoria))) AS categoria, a.prezzoivato1::float8 AS prezzo
+    FROM easyfatt.tarticoli a
+    WHERE COALESCE(a.mostraintouch, 0) = 1
+      AND COALESCE(a.prezzoivato1, 0) > 0
+      AND NOT EXISTS (SELECT 1 FROM righe r WHERE r.idart = a.idarticolo)
+    ORDER BY 2, 1
+    """
+    return db.all(sql, {"dal": dal, "al": al})
+
+
+# ---------------------------------------------------------------- costi
+
+FATT = """
+fatt AS (
+  SELECT d.iddoc, d.data, d.numdoc, btrim(COALESCE(d.anagr_nome, 'Senza nome')) AS fornitore,
+         COALESCE(d.totnetto, 0)::float8 AS netto, COALESCE(d.totdoc, 0)::float8 AS tot,
+         d.tipodoc, COALESCE(d.pagam_saldato, 1) AS saldato, COALESCE(d.pagam_importodasaldare, 0)::float8 AS dasaldare,
+         d.pagamento
+  FROM easyfatt.tdoctestate d WHERE d.tipodoc IN ('U', 'V')
+)"""
+
+
+def costi(db, dal, al):
+    pdal, pal, _ = prev_range(dal, al)
+    p = {"dal": dal, "al": al}
+    tot_sql = with_(FATT) + """
+    SELECT COALESCE(sum(netto), 0) AS netto, COALESCE(sum(tot), 0) AS tot, count(*) AS fatture
+    FROM fatt WHERE data BETWEEN %(dal)s AND %(al)s"""
+    cur = db.one(tot_sql, p)
+    prev = db.one(tot_sql, {"dal": pdal, "al": pal})
+    fornitori_sql = with_(FATT) + """
+    SELECT fornitore AS k, sum(netto) AS netto, count(*) AS fatture
+    FROM fatt WHERE data BETWEEN %(dal)s AND %(al)s GROUP BY 1 ORDER BY 2 DESC"""
+    forn = db.all(fornitori_sql, p)
+    fprev = {r["k"]: r for r in db.all(fornitori_sql, {"dal": pdal, "al": pal})}
+    for r in forn:
+        r["prev_netto"] = fprev.get(r["k"], {}).get("netto", 0)
+    # grafico mensile: sempre gli ultimi 12 mesi fino alla fine del periodo scelto
+    m_al = al
+    m_dal = (al.replace(day=1) - dt.timedelta(days=1)).replace(day=1)
+    for _ in range(10):
+        m_dal = (m_dal - dt.timedelta(days=1)).replace(day=1)
+    mesi = db.all(with_(DOCS, FATT) + """
+    , m AS (SELECT generate_series(%(dal)s::date, date_trunc('month', %(al)s::date), '1 month')::date AS mese)
+    SELECT m.mese,
+           (SELECT COALESCE(sum(netto), 0) FROM docs WHERE giorno >= m.mese AND giorno < m.mese + interval '1 month'
+                AND giorno <= %(al)s) AS incassi_netto,
+           (SELECT COALESCE(sum(netto), 0) FROM fatt WHERE data >= m.mese AND data < m.mese + interval '1 month'
+                AND data <= %(al)s) AS costi_netto
+    FROM m ORDER BY 1""", {"dal": m_dal, "al": m_al})
+    ultime = db.all(with_(FATT) + """
+    SELECT iddoc, data, numdoc, fornitore, netto, tot, pagamento, saldato, dasaldare
+    FROM fatt WHERE data BETWEEN %(dal)s AND %(al)s ORDER BY data DESC, iddoc DESC LIMIT 40""", p)
+    da_pagare = db.all(with_(FATT) + """
+    SELECT iddoc, data, numdoc, fornitore, tot, dasaldare, pagamento
+    FROM fatt WHERE saldato = 0 AND dasaldare > 0 ORDER BY data DESC LIMIT 100""", {})
+    incassi = db.one(with_(DOCS) + "SELECT COALESCE(sum(netto),0) AS netto FROM docs WHERE giorno BETWEEN %(dal)s AND %(al)s", p)
+    return {"cur": cur, "prev": prev, "incassi_netto": incassi["netto"], "fornitori": forn,
+            "mesi": mesi, "ultime": ultime, "da_pagare": da_pagare}
+
+
+# ---------------------------------------------------------------- conti e altro
+
+def conti(db, dal, al, q=None, canale=None, limit=200):
+    cond = "giorno BETWEEN %(dal)s AND %(al)s"
+    if q:
+        cond += " AND (cliente ILIKE %(q)s OR num::text = %(qn)s)"
+    if canale:
+        cond += " AND canale = %(canale)s"
+    sql = with_(DOCS, sel(cond), RIGHE, COPERTI) + """
+    SELECT iddoc, num, giorno, ts, cliente, canale, servizio, pagamento, tot, c.coperti, saldato, dasaldare
+    FROM sel LEFT JOIN cop c USING (iddoc) ORDER BY giorno DESC, ts DESC NULLS LAST, iddoc DESC LIMIT %(lim)s
+    """
+    return db.all(sql, {"dal": dal, "al": al, "q": f"%{q}%" if q else None, "qn": q,
+                        "canale": canale, "lim": limit})
+
+
+def conto(db, iddoc):
+    head = db.one(with_(DOCS) + "SELECT * FROM docs WHERE iddoc = %(id)s", {"id": iddoc})
+    if not head:
+        return None
+    righe = db.all("""
+    SELECT COALESCE(NULLIF(btrim(r."desc"), ''), a."desc", 'Importo') AS piatto,
+           COALESCE(r.qta, 0)::float8 AS qta, COALESCE(r.importoivatoriga, 0)::float8 AS importo,
+           initcap(lower(btrim(a.nomecategoria))) AS categoria
+    FROM easyfatt.tdocrighe r LEFT JOIN easyfatt.tarticoli a ON a.idarticolo = r.idarticoloscaricato
+    WHERE r.iddoc = %(id)s ORDER BY r.iddocriga""", {"id": iddoc})
+    return {"head": head, "righe": righe}
+
+
+def crediti(db):
+    """Conti con pagamento ancora da saldare."""
+    return db.all(with_(DOCS) + """
+    SELECT iddoc, num, giorno, cliente, pagamento, tot, dasaldare FROM docs
+    WHERE saldato = 0 AND dasaldare > 0 ORDER BY giorno DESC LIMIT 200""", {})
+
+
+def eventi(db, dal, al):
+    sql = with_(DOCS, sel("giorno BETWEEN %(dal)s AND %(al)s AND canale = 'Eventi'"), RIGHE, COPERTI) + """
+    SELECT iddoc, giorno, cliente, tot, c.coperti, pagamento FROM sel LEFT JOIN cop c USING (iddoc)
+    ORDER BY giorno DESC"""
+    return db.all(sql, {"dal": dal, "al": al})
+
+
+def camere(db, dal, al):
+    sql = with_(DOCS, sel(), RIGHE) + """
+    SELECT date_trunc('month', giorno)::date AS mese, sum(importo) AS incasso, sum(qta) AS qta
+    FROM righe WHERE categoria = 'Camere' GROUP BY 1 ORDER BY 1"""
+    return db.all(sql, {"dal": dal, "al": al})
+
+
+def meta(db):
+    r = db.one("""
+    SELECT (SELECT max(finished_at) FROM sync_meta.runs WHERE status = 'ok') AS ultimo_sync,
+           (SELECT drive_modified_time FROM sync_meta.runs WHERE status = 'ok' ORDER BY id DESC LIMIT 1) AS versione_archivio,
+           (SELECT max(started_at) FROM sync_meta.runs) AS ultimo_controllo,
+           (SELECT min(data) FROM easyfatt.tdoctestate WHERE tipodoc = 'B') AS primo_giorno,
+           (SELECT max(data) FROM easyfatt.tdoctestate WHERE tipodoc = 'B') AS ultimo_giorno,
+           (SELECT az_nome FROM easyfatt.tconfig LIMIT 1) AS azienda
+    """, {})
+    return r
+
+
+def ultimo_giorno_con_vendite(db, fino_a):
+    r = db.one(with_(DOCS) + "SELECT max(giorno) AS g FROM docs WHERE giorno <= %(d)s", {"d": fino_a})
+    return r["g"]
+
+
+def oggi(db, giorno):
+    day = {"dal": giorno, "al": giorno}
+    k = kpi(db, giorno, giorno)
+    settimana_scorsa = kpi(db, giorno - dt.timedelta(days=7), giorno - dt.timedelta(days=7))
+    anno_scorso = kpi(db, giorno - dt.timedelta(days=364), giorno - dt.timedelta(days=364))
+    media = db.one(with_(DOCS, sel("giorno BETWEEN %(dal)s AND %(al)s AND extract(isodow FROM giorno) = extract(isodow FROM %(g)s::date)"), RIGHE, COPERTI) + """
+    , g AS (SELECT giorno, sum(tot) AS incasso, COALESCE(sum(c.coperti), 0) AS coperti FROM sel LEFT JOIN cop c USING (iddoc) GROUP BY giorno)
+    SELECT avg(incasso) AS incasso, avg(coperti) AS coperti, count(*) AS n FROM g""",
+                   {"dal": giorno - dt.timedelta(days=56), "al": giorno - dt.timedelta(days=1), "g": giorno})
+    orari = db.all(with_(DOCS, sel()) + """
+    SELECT extract(hour FROM ts)::int AS ora, count(*) AS conti, sum(tot) AS incasso
+    FROM sel WHERE ts IS NOT NULL GROUP BY 1 ORDER BY 1""", day)
+    top = piatti(db, giorno, giorno, limit=8)
+    lista = conti(db, giorno, giorno, limit=300)
+    first = giorno.replace(day=1)
+    mtd = kpi(db, first, giorno)
+    try:
+        pfirst, pgiorno = first.replace(year=first.year - 1), giorno.replace(year=giorno.year - 1)
+    except ValueError:
+        pfirst, pgiorno = first.replace(year=first.year - 1), giorno.replace(year=giorno.year - 1, day=28)
+    mtd_prev = kpi(db, pfirst, pgiorno)
+    ystart = giorno.replace(month=1, day=1)
+    ytd = kpi(db, ystart, giorno)
+    ytd_prev = kpi(db, ystart.replace(year=ystart.year - 1), pgiorno)
+    pagamenti = breakdown(db, giorno, giorno, "pagamento")
+    return {"giorno": giorno.isoformat(), "kpi": k, "settimana_scorsa": settimana_scorsa,
+            "anno_scorso": anno_scorso, "media_stesso_giorno": media, "orari": orari, "top": top,
+            "conti": lista, "mtd": mtd, "mtd_prev": mtd_prev, "ytd": ytd, "ytd_prev": ytd_prev,
+            "pagamenti": pagamenti}
