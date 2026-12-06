@@ -23,6 +23,9 @@ APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 PREVIEW_TOKEN = os.environ.get("PREVIEW_TOKEN", "")
 SECRET = (os.environ.get("SECRET_KEY") or hashlib.sha256(("ac:" + APP_PASSWORD).encode()).hexdigest()).encode()
 COOKIE = "ac_sess"
+APP_VERSION = (Path(__file__).parent / "VERSION").read_text().strip()
+BUILD = (os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "dev")[:7]
+VERSION_ID = f"{APP_VERSION}-{BUILD}"   # cambia a ogni deploy: i telefoni ricaricano l'app
 SESSION_DAYS = 90
 
 pool = ConnectionPool(os.environ["DATABASE_URL"], min_size=1, max_size=4, open=False,
@@ -161,7 +164,7 @@ def authorized(request: Request):
 @app.middleware("http")
 async def guard(request: Request, call_next):
     path = request.url.path
-    public = path in ("/login", "/manifest.webmanifest", "/sw.js", "/healthz") or path.startswith("/static/")
+    public = path in ("/login", "/manifest.webmanifest", "/sw.js", "/healthz", "/api/version") or path.startswith("/static/")
     if not public and not authorized(request):
         if path.startswith("/api/"):
             return JSONResponse({"error": "login"}, status_code=401)
@@ -171,7 +174,14 @@ async def guard(request: Request, call_next):
     return resp
 
 
-LOGIN_HTML = (STATIC / "login.html").read_text(encoding="utf-8")
+def _page(name):
+    return (STATIC / name).read_text(encoding="utf-8").replace("{{V}}", VERSION_ID).replace("{{VERSION}}", APP_VERSION).replace("{{BUILD}}", BUILD)
+
+
+LOGIN_HTML = _page("login.html")
+INDEX_HTML = _page("index.html")
+SW_JS = _page("sw.js")
+NO_CACHE = {"Cache-Control": "no-cache, no-store, must-revalidate"}
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -181,7 +191,7 @@ def login_page(err: int = 0):
         msg = "Accesso non ancora configurato: imposta la variabile APP_PASSWORD su Railway."
     elif err:
         msg = "Password non corretta."
-    return LOGIN_HTML.replace("{{MSG}}", msg)
+    return HTMLResponse(LOGIN_HTML.replace("{{MSG}}", msg), headers=NO_CACHE)
 
 
 _fails = {"n": 0, "until": 0.0}
@@ -223,17 +233,22 @@ def healthz():
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+    return HTMLResponse(INDEX_HTML, headers=NO_CACHE)
+
+
+@app.get("/api/version")
+def api_version():
+    return JSONResponse({"version": APP_VERSION, "build": BUILD, "id": VERSION_ID}, headers=NO_CACHE)
 
 
 @app.get("/manifest.webmanifest")
 def manifest():
-    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json", headers=NO_CACHE)
 
 
 @app.get("/sw.js")
 def sw():
-    return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+    return Response(SW_JS, media_type="text/javascript", headers=NO_CACHE)
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

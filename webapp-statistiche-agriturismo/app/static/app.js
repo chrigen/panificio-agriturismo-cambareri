@@ -121,10 +121,10 @@ function moveDay(n) {
 // ------------------------------------------------------------ grafici
 Chart.defaults.font.family = getComputedStyle(document.documentElement).fontFamily;
 Chart.defaults.font.size = 12;
-Chart.defaults.color = "#6b6458";
+Chart.defaults.color = "#6b665e";
 Chart.defaults.animation.duration = 250;
 Chart.defaults.plugins.legend.display = false;
-Chart.defaults.plugins.tooltip.backgroundColor = "#1f1d1a";
+Chart.defaults.plugins.tooltip.backgroundColor = "#2f2d2a";
 Chart.defaults.plugins.tooltip.padding = 10;
 Chart.defaults.plugins.tooltip.cornerRadius = 8;
 Chart.defaults.plugins.tooltip.displayColors = true;
@@ -137,8 +137,8 @@ function chart(canvas, cfg) {
   return c;
 }
 function destroyCharts() { while (charts.length) charts.pop().destroy(); }
-const gridY = { grid: { color: "#efe9dd", drawTicks: false }, border: { display: false }, ticks: { padding: 6 } };
-const noGridX = { grid: { display: false }, border: { color: "#d9d1c2" }, ticks: { maxRotation: 0, autoSkip: true, autoSkipPadding: 10 } };
+const gridY = { grid: { color: "#efe8da", drawTicks: false }, border: { display: false }, ticks: { padding: 6 } };
+const noGridX = { grid: { display: false }, border: { color: "#d6c9ad" }, ticks: { maxRotation: 0, autoSkip: true, autoSkipPadding: 10 } };
 const moneyTick = (v) => (Math.abs(v) >= 1000 ? `${dec1.format(v / 1000)}k` : int.format(v));
 
 // ------------------------------------------------------------ componenti
@@ -254,7 +254,8 @@ async function viewOggi(v, alive) {
   ${d.pagamenti.length ? `${sec("Pagamenti")}<div class="card">${hbars(d.pagamenti, { prev: null, meta: (r) => `<span>${plural(r.conti, "conto", "conti")}</span>` })}</div>` : ""}
 
   ${sec("Conti della giornata", plural(k.conti, "conto", "conti"))}
-  <div class="card pad0">${contiList(d.conti, { limit: 25 })}</div>`;
+  <div class="card pad0">${contiList(d.conti, { limit: 25 })}</div>
+  ${versionLine()}`;
 
   if (d.orari.length) {
     const hours = [];
@@ -366,7 +367,7 @@ function heatmapHtml(rows) {
   const map = {};
   rows.forEach((r) => (map[`${r.dow}-${r.ora}`] = r));
   const max = Math.max(1, ...rows.filter((r) => order.includes(r.ora)).map((r) => r.conti));
-  const ramp = ["#e7f0fb", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"];
+  const ramp = ["#f6ecd6", "#efdcae", "#e6c784", "#d6a33a", "#b88a2a", "#a8740f", "#8c6414", "#5e430b"];
   let h = `<div class="heat" style="grid-template-columns: 30px repeat(${order.length}, 1fr)"><div></div>${order.map((o) => `<div class="hl">${o % 3 === 0 || o === 0 ? String(o).padStart(2, "0") : ""}</div>`).join("")}`;
   for (let dw = 1; dw <= 7; dw++) {
     h += `<div class="hl row">${GG[dw]}</div>`;
@@ -526,7 +527,7 @@ async function viewGrafici(v, alive) {
   ${sec("Coperti per anno", "anni completi")}
   <div class="card">
     <div class="chart-box"><canvas id="cAnni"></canvas></div>
-    <div class="legend"><span><i class="box" style="background:var(--series-1)"></i>anno completo</span>${corrente ? `<span><i class="box" style="background:#9dc8f7"></i>${corrente.anno}, fino al ${esc(finoA)}</span>` : ""}</div>
+    <div class="legend"><span><i class="box" style="background:var(--series-1)"></i>anno completo</span>${corrente ? `<span><i class="box" style="background:#e6c784"></i>${corrente.anno}, fino al ${esc(finoA)}</span>` : ""}</div>
   </div>
   <div class="tiles">
     ${tile("Media anni completi", N(media), `${completi.length === 1 ? "solo il" : completi.length + " anni:"} ${completi.map((a) => a.anno).join(", ")}`)}
@@ -553,7 +554,7 @@ async function viewGrafici(v, alive) {
     type: "bar",
     data: { labels: mostrati.map((a) => (a.in_corso ? `${a.anno}*` : String(a.anno))), datasets: [{
       data: mostrati.map((a) => a.coperti),
-      backgroundColor: mostrati.map((a) => (a.in_corso ? "#9dc8f7" : css("--series-1"))),
+      backgroundColor: mostrati.map((a) => (a.in_corso ? "#e6c784" : css("--series-1"))),
       borderRadius: 4, maxBarThickness: 46,
     }] },
     options: { maintainAspectRatio: false, scales: { y: { ...gridY, beginAtZero: true, ticks: { ...gridY.ticks, callback: (x) => int.format(x) } }, x: noGridX },
@@ -624,7 +625,8 @@ async function viewAltro(v, alive) {
     <p><b>Confronto</b>: sempre con lo stesso periodo dell'anno prima; per periodi fino a un mese si confrontano gli stessi giorni della settimana.</p>
     <p style="margin-bottom:0">I dati sono in sola lettura: la webapp non modifica mai l'archivio di Easyfatt.</p>
   </div>
-  <p style="text-align:center;margin:18px 0"><a class="btn" href="/logout">Esci</a></p>`;
+  <p style="text-align:center;margin:18px 0"><a class="btn" href="/logout">Esci</a></p>
+  ${versionLine()}`;
 
   const q = $("#q");
   let timer;
@@ -655,6 +657,30 @@ function contiListWithDay(rows) {
     <div class="t">${esc(r.cliente || "Senza nome")}</div>
     <div class="s">${esc(fmtDay(r.giorno, { year: true }))}${r.ts ? " · " + hhmm(r.ts) : ""} · ${esc(r.pagamento)}${r.coperti ? ` · ${N(r.coperti)} cop.` : ""}</div>
     <div class="v">${E2(r.tot)}</div></div>`).join("")}</div>${rows.length >= 200 ? '<div class="empty">Mostro i 200 conti più recenti: restringi la ricerca o il periodo.</div>' : ""}`;
+}
+
+
+// ------------------------------------------------------------ versione e aggiornamento forzato
+const versionLine = () => `<div class="version">Versione <b>${esc(window.APP_VERSION_LABEL || "?")}</b> · build ${esc(window.APP_BUILD || "?")}</div>`;
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); }
+let updating = false;
+async function checkVersion() {
+  if (updating) return;
+  try {
+    const r = await fetch("/api/version", { cache: "no-store" });
+    if (!r.ok) return;
+    const v = await r.json();
+    if (v.id && window.APP_VERSION && v.id !== window.APP_VERSION) {
+      updating = true;
+      toast(`Nuova versione ${v.version}: aggiorno…`);
+      try {
+        if ("caches" in window) await Promise.all((await caches.keys()).map((k) => caches.delete(k)));
+        const regs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : [];
+        await Promise.all(regs.map((g) => g.update().catch(() => {})));
+      } catch { /* niente da pulire */ }
+      setTimeout(() => location.reload(), 900);
+    }
+  } catch { /* offline: riprovo più tardi */ }
 }
 
 // ------------------------------------------------------------ navigazione
@@ -703,6 +729,9 @@ state.tab = VIEWS[start] ? start : "oggi";
 show();
 loadSync();
 setInterval(loadSync, 120000);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadSync(); } });
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+checkVersion();
+setInterval(checkVersion, 60000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadSync(); checkVersion(); } });
+window.addEventListener("pageshow", (e) => { if (e.persisted) checkVersion(); });
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js?v=" + encodeURIComponent(window.APP_VERSION || "")).catch(() => {});
 })();

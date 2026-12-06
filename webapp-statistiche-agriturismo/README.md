@@ -17,6 +17,18 @@ query gira in una transazione READ ONLY e l'archivio di Easyfatt non viene mai t
 
 Definizioni in `app/queries.py` (giornata di servizio fino alle 5, pranzo < 17, coperti stimati da COPERTO e menù a persona).
 
+## Versioni e aggiornamento forzato
+- Il numero di versione è in `app/VERSION` (es. 1.3.0): **va aumentato a ogni modifica**. La build è il commit di Railway (`RAILWAY_GIT_COMMIT_SHA`).
+- La versione è mostrata in fondo alla pagina **Oggi** (home), in **Altro** e nella pagina di accesso.
+- `index.html`, `login.html` e `sw.js` sono serviti senza cache, con gli indirizzi di CSS e JS che contengono la versione.
+- L'app chiede `/api/version` all'apertura, ogni minuto e quando torna in primo piano: se la versione è cambiata svuota le cache e si ricarica da sola.
+- Il service worker non tiene niente in cache: serve solo a rendere l'app installabile.
+
+## Grafica
+Coordinata con il sito dell'agriturismo: logo (`agriturismo-antico-carro/site/img/logo-antico-carro.png`), fascia beige #e6dcc6,
+fondo #fcfaf5, inchiostro #2f2d2a, oro del logo #d6a33a / #8c6414, titoli in Marcellus e testo in Figtree (font ospitati qui).
+Grafici: periodo scelto oro scuro #a8740f, seconda serie blu #2370cd, anno prima #cfc5b3 (coppia verificata per daltonismo).
+
 ## Variabili (Railway)
 | Variabile | |
 |---|---|
