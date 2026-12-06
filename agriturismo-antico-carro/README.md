@@ -5,7 +5,7 @@ Sito statico (HTML/CSS, quasi zero JS) per l'Agriturismo L'Antico Carro, Barritt
 - `site/` — il sito pubblicato (pagine, immagini WebP, sitemap, robots, llms.txt)
 - `tools/` — script che generano il sito (`python3 tools/build.py` rigenera `site/`)
 - `foto-scelte/` — foto selezionate e ottimizzate in alta risoluzione (1600 px)
-- `Dockerfile` + `Caddyfile` — deploy su Railway (Caddy serve `site/` sulla porta `$PORT`)
+- `Dockerfile` + `Caddyfile` — deploy su Railway (contesto = radice del repo; Caddy serve `site/` sulla porta `$PORT`)
 
 Contatti solo via WhatsApp e telefono: nessun form online.
 
