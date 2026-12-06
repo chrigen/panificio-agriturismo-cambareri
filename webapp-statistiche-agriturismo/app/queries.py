@@ -41,8 +41,8 @@ righe AS (
   SELECT r.iddoc, r.idarticoloscaricato AS idart, s.giorno,
          COALESCE(NULLIF(btrim(r."desc"), ''), a."desc", 'Importo senza descrizione') AS piatto,
          CASE WHEN upper(COALESCE(r."desc", a."desc", '')) LIKE 'COPERT%%' THEN 'Coperto'
-              WHEN a.idarticolo IS NULL THEN 'Senza articolo'
-              ELSE COALESCE(initcap(lower(btrim(a.nomecategoria))), 'Senza categoria') END AS categoria,
+              WHEN a.idarticolo IS NULL THEN 'Sconti e importi liberi'
+              ELSE COALESCE(CASE WHEN btrim(a.nomecategoria) = upper(btrim(a.nomecategoria)) THEN initcap(lower(btrim(a.nomecategoria))) ELSE btrim(a.nomecategoria) END, 'Senza categoria') END AS categoria,
          COALESCE(r.qta, 0)::float8 AS qta,
          COALESCE(r.importoivatoriga, 0)::float8 AS importo
   FROM easyfatt.tdocrighe r
@@ -230,7 +230,7 @@ def piatti(db, dal, al, categoria=None, limit=300):
 def non_venduti(db, dal, al):
     """Articoli del touch che nel periodo non sono mai stati venduti."""
     sql = with_(DOCS, sel(), RIGHE) + """
-    SELECT a."desc" AS piatto, initcap(lower(btrim(a.nomecategoria))) AS categoria, a.prezzoivato1::float8 AS prezzo
+    SELECT a."desc" AS piatto, CASE WHEN btrim(a.nomecategoria) = upper(btrim(a.nomecategoria)) THEN initcap(lower(btrim(a.nomecategoria))) ELSE btrim(a.nomecategoria) END AS categoria, a.prezzoivato1::float8 AS prezzo
     FROM easyfatt.tarticoli a
     WHERE COALESCE(a.mostraintouch, 0) = 1
       AND COALESCE(a.prezzoivato1, 0) > 0
@@ -285,7 +285,8 @@ def costi(db, dal, al):
     FROM fatt WHERE data BETWEEN %(dal)s AND %(al)s ORDER BY data DESC, iddoc DESC LIMIT 40""", p)
     da_pagare = db.all(with_(FATT) + """
     SELECT iddoc, data, numdoc, fornitore, tot, dasaldare, pagamento
-    FROM fatt WHERE saldato = 0 AND dasaldare > 0 ORDER BY data DESC LIMIT 100""", {})
+    FROM fatt WHERE saldato = 0 AND dasaldare > 0 AND data BETWEEN %(dal)s AND %(al)s
+    ORDER BY data DESC LIMIT 100""", p)
     incassi = db.one(with_(DOCS) + "SELECT COALESCE(sum(netto),0) AS netto FROM docs WHERE giorno BETWEEN %(dal)s AND %(al)s", p)
     return {"cur": cur, "prev": prev, "incassi_netto": incassi["netto"], "fornitori": forn,
             "mesi": mesi, "ultime": ultime, "da_pagare": da_pagare}
@@ -314,7 +315,7 @@ def conto(db, iddoc):
     righe = db.all("""
     SELECT COALESCE(NULLIF(btrim(r."desc"), ''), a."desc", 'Importo') AS piatto,
            COALESCE(r.qta, 0)::float8 AS qta, COALESCE(r.importoivatoriga, 0)::float8 AS importo,
-           initcap(lower(btrim(a.nomecategoria))) AS categoria
+           CASE WHEN btrim(a.nomecategoria) = upper(btrim(a.nomecategoria)) THEN initcap(lower(btrim(a.nomecategoria))) ELSE btrim(a.nomecategoria) END AS categoria
     FROM easyfatt.tdocrighe r LEFT JOIN easyfatt.tarticoli a ON a.idarticolo = r.idarticoloscaricato
     WHERE r.iddoc = %(id)s ORDER BY r.iddocriga""", {"id": iddoc})
     return {"head": head, "righe": righe}

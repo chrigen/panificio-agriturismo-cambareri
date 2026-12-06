@@ -401,11 +401,13 @@ async function viewMenu(v, alive) {
     crescita: (a, b) => (b.qta - b.prev_qta) - (a.qta - a.prev_qta),
     calo: (a, b) => (a.qta - a.prev_qta) - (b.qta - b.prev_qta),
   };
-  const real = piatti.filter((p) => !["Coperto", "Senza articolo"].includes(p.categoria));
+  const real = piatti.filter((p) => !["Coperto", "Sconti e importi liberi"].includes(p.categoria));
+  const sconti = cats.find((c) => c.k === "Sconti e importi liberi");
   piatti.sort(sorters[state.menuSort]);
   v.innerHTML = `
   ${sec("Categorie", "incasso IVA inclusa")}
-  <div class="card">${hbars(cats.filter((c) => c.incasso), { click: true, meta: (r) => `<span>${dec1.format(r.qta)} pz</span><span>${delta(r.incasso, r.prev_incasso, { label: "vs anno prima" })}</span>` })}${prevLegend}</div>
+  <div class="card">${hbars(cats.filter((c) => c.incasso > 0), { click: true, meta: (r) => `<span>${dec1.format(r.qta)} pz</span><span>${delta(r.incasso, r.prev_incasso, { label: "vs anno prima" })}</span>` })}${prevLegend}</div>
+  ${sconti && sconti.incasso < 0 ? `<p class="note">Sconti e arrotondamenti fatti sui conti nel periodo: ${E(sconti.incasso)}.</p>` : ""}
 
   ${sec("Piatti e prodotti")}
   <div class="chips" id="cats" style="padding-top:0">${[[null, "Tutti"], ...cats.map((c) => [c.k, c.k])].map(([k, l]) => `<button class="chip ${state.menuCat === k ? "on" : ""}" data-c="${esc(k ?? "")}">${esc(l)}</button>`).join("")}</div>
@@ -430,7 +432,7 @@ async function viewMenu(v, alive) {
   };
   renderList(20);
 
-  v.querySelectorAll(".bar-row.click").forEach((el) => (el.onclick = () => { state.menuCat = cats.filter((c) => c.incasso)[+el.dataset.i].k; show(); }));
+  v.querySelectorAll(".bar-row.click").forEach((el) => (el.onclick = () => { state.menuCat = cats.filter((c) => c.incasso > 0)[+el.dataset.i].k; show(); }));
   v.querySelectorAll("#cats .chip").forEach((b) => (b.onclick = () => { state.menuCat = b.dataset.c || null; show(); }));
   v.querySelectorAll("#msort button").forEach((b) => (b.onclick = () => { state.menuSort = b.dataset.s; piatti.sort(sorters[state.menuSort]); v.querySelectorAll("#msort button").forEach((x) => x.classList.toggle("on", x === b)); renderList(20); }));
 }
@@ -482,8 +484,8 @@ async function viewCosti(v, alive) {
   ${sec("Fornitori", `${d.fornitori.length} nel periodo`)}
   <div class="card">${hbars(d.fornitori.slice(0, 15), { val: "netto", prev: "prev_netto", meta: (r) => `<span>${N(r.fatture)} fatture</span><span>${delta(r.netto, r.prev_netto, { invert: true, label: "vs anno prima" })}</span>` })}${prevLegend}</div>
 
-  ${sec("Fatture da pagare", d.da_pagare.length ? E(d.da_pagare.reduce((s, r) => s + r.dasaldare, 0)) : "")}
-  <div class="card pad0"><div class="list">${d.da_pagare.map((r) => `<div class="li"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.dasaldare)}</div></div>`).join("") || '<div class="empty">Nessuna fattura risulta da pagare</div>'}</div></div>
+  ${sec("Fatture non saldate",  d.da_pagare.length ? E(d.da_pagare.reduce((s, r) => s + r.dasaldare, 0)) : "")}
+  <div class="card pad0"><div class="list">${d.da_pagare.map((r) => `<div class="li"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.dasaldare)}</div></div>`).join("") || '<div class="empty">Nessuna fattura del periodo risulta da saldare in Easyfatt</div>'}</div></div>
 
   ${sec("Ultime fatture")}
   <div class="card pad0"><div class="list">${d.ultime.map((r) => `<div class="li"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.tot)}<small>${E2(r.netto)} imp.</small></div></div>`).join("") || '<div class="empty">Nessuna fattura nel periodo</div>'}</div></div>`;
