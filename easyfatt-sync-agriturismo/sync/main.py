@@ -62,14 +62,9 @@ def last_ok_md5():
     return row[0] if row else None
 
 
-def failed_md5s():
-    """md5 già provati e falliti: non li riscarichiamo finché il file non cambia."""
-    with psycopg.connect(DB) as pg:
-        rows = pg.execute(
-            "SELECT DISTINCT drive_md5 FROM sync_meta.runs "
-            "WHERE status = 'failed' AND started_at > now() - interval '1 day'"
-        ).fetchall()
-    return {r[0] for r in rows}
+# md5 già provati e falliti in questo avvio: non li riscarichiamo finché il file
+# non cambia. Dopo un nuovo deploy (codice corretto) si riprova da capo.
+FAILED = set()
 
 
 def start_run(meta):
@@ -128,7 +123,7 @@ def sync_once(drive):
     md5 = meta.get("md5Checksum")
     if md5 and md5 == last_ok_md5():
         return "invariato"
-    if md5 and md5 in failed_md5s():
+    if md5 and md5 in FAILED:
         return "stessa copia già scartata, aspetto il prossimo caricamento"
 
     os.makedirs(WORK, exist_ok=True)
@@ -151,6 +146,8 @@ def sync_once(drive):
         return f"aggiornato: {summary['tables']} tabelle, {summary['rows']} righe in {summary['seconds']} s"
     except Exception as e:
         finish_run(run_id, "failed", ods, error=str(e)[-3000:])
+        if md5:
+            FAILED.add(md5)
         raise
     finally:
         for p in (download, work):

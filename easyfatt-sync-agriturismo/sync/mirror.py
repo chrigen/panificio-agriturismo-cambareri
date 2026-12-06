@@ -49,20 +49,23 @@ def pg_type(ftype, sub_type, scale, precision, length):
     }.get(ftype, "text")
 
 
-def clean(value, is_char):
+def clean(value, is_char, is_text=True):
     if value is None:
         return None
     if isinstance(value, str):
         value = value.replace("\x00", "")
         return value.rstrip(" ") if is_char else value
     if isinstance(value, (bytes, bytearray)):
+        if is_text:
+            value = value.decode("cp1252", errors="replace").replace("\x00", "")
+            return value.rstrip(" ") if is_char else value
         return bytes(value)
     if isinstance(value, (int, float, decimal.Decimal, dt.date, dt.time, dt.datetime, bool)):
         return value
     if hasattr(value, "read"):  # BlobReader
         data = value.read()
         value.close()
-        return clean(data, False)
+        return clean(data, False, is_text)
     return str(value)
 
 
@@ -118,17 +121,29 @@ def read_primary_keys(fbcur):
     return pks
 
 
+def db_charset(fdb, path):
+    """Codifica predefinita dell'archivio: leggere in UTF8 moltiplica per 4 la
+    dimensione dei campi di testo e le tabelle larghe superano il limite di 64 KB."""
+    con = fdb.connect(database=path, user="SYSDBA", password="masterkey")
+    cur = con.cursor()
+    cur.execute("SELECT TRIM(RDB$CHARACTER_SET_NAME) FROM RDB$DATABASE")
+    name = (cur.fetchone()[0] or "NONE").strip()
+    con.close()
+    return "WIN1252" if name in ("NONE", "OCTETS", "") else name
+
+
 def mirror(path, ods, database_url):
     fdb = load_firebird(ods)
     started = time.time()
-    con = fdb.connect(database=path, user="SYSDBA", password="masterkey", charset=os.environ.get("FB_CHARSET", "UTF8"))
+    charset = os.environ.get("FB_CHARSET") or db_charset(fdb, path)
+    con = fdb.connect(database=path, user="SYSDBA", password="masterkey", charset=charset)
     # Transazione di sola lettura con snapshot: vediamo l'archivio così com'è.
     con.default_tpb = bytes([fdb.isc_tpb_version3, fdb.isc_tpb_read, fdb.isc_tpb_concurrency])
     fbcur = con.cursor()
     schema = read_schema(fbcur)
     pks = read_primary_keys(fbcur)
 
-    summary = {"ods": ods, "tables": 0, "rows": 0, "per_table": {}}
+    summary = {"charset": charset, "ods": ods, "tables": 0, "rows": 0, "per_table": {}}
     with psycopg.connect(database_url, autocommit=False) as pg:
         with pg.cursor() as cur:
             cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(STAGING)))
@@ -165,8 +180,12 @@ def mirror(path, ods, database_url):
                     ", ".join('"{}"'.format(c["name"].replace('"', '""')) for c in cols),
                     table.replace('"', '""'),
                 )
-                fbcur.execute(select)
+                try:
+                    fbcur.execute(select)
+                except Exception as e:
+                    raise RuntimeError(f"tabella {table} ({len(cols)} colonne): {e}") from e
                 is_char = [c["is_char"] for c in cols]
+                is_text = [c["pg_type"] == "text" for c in cols]
                 n = 0
                 copy_sql = sql.SQL("COPY {}.{} ({}) FROM STDIN").format(
                     sql.Identifier(STAGING),
@@ -179,7 +198,7 @@ def mirror(path, ods, database_url):
                         if not rows:
                             break
                         for row in rows:
-                            copy.write_row([clean(v, is_char[i]) for i, v in enumerate(row)])
+                            copy.write_row([clean(v, is_char[i], is_text[i]) for i, v in enumerate(row)])
                         n += len(rows)
                 if pk:
                     cols_pk = [c["name"].lower() for c in cols if c["name"] in pk]
