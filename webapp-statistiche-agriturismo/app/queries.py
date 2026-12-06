@@ -388,3 +388,30 @@ def oggi(db, giorno):
             "anno_scorso": anno_scorso, "media_stesso_giorno": media, "orari": orari, "top": top,
             "conti": lista, "mtd": mtd, "mtd_prev": mtd_prev, "ytd": ytd, "ytd_prev": ytd_prev,
             "pagamenti": pagamenti}
+
+
+def grafici(db, oggi):
+    """Totali per anno e per mese su tutto lo storico, più il confronto 'da inizio anno a oggi'."""
+    sql = with_(DOCS, "sel AS (SELECT * FROM docs)", RIGHE, COPERTI) + """
+    SELECT extract(year FROM giorno)::int AS anno, extract(month FROM giorno)::int AS mese,
+           count(*) AS conti, sum(tot) AS incasso, COALESCE(sum(c.coperti), 0) AS coperti,
+           count(*) FILTER (WHERE c.coperti > 0) AS conti_con_coperti, count(DISTINCT giorno) AS giorni,
+           COALESCE(sum(c.coperti) FILTER (WHERE to_char(giorno, 'MMDD') <= %(mmdd)s), 0) AS coperti_ytd,
+           COALESCE(sum(tot) FILTER (WHERE to_char(giorno, 'MMDD') <= %(mmdd)s), 0) AS incasso_ytd
+    FROM sel LEFT JOIN cop c USING (iddoc)
+    WHERE giorno <= %(oggi)s
+    GROUP BY 1, 2 ORDER BY 1, 2
+    """
+    mesi = db.all(sql, {"mmdd": oggi.strftime("%m%d"), "oggi": oggi})
+    primo = db.one(with_(DOCS) + "SELECT min(giorno) AS g FROM docs", {})["g"]
+    anni = {}
+    for r in mesi:
+        a = anni.setdefault(r["anno"], {"anno": r["anno"], "conti": 0, "incasso": 0, "coperti": 0,
+                                         "conti_con_coperti": 0, "giorni": 0, "coperti_ytd": 0, "incasso_ytd": 0})
+        for k in ("conti", "incasso", "coperti", "conti_con_coperti", "giorni", "coperti_ytd", "incasso_ytd"):
+            a[k] += r[k] or 0
+    for a in anni.values():
+        a["completo"] = (primo is None or primo <= dt.date(a["anno"], 1, 1)) and a["anno"] < oggi.year
+        a["in_corso"] = a["anno"] == oggi.year
+    return {"oggi": oggi.isoformat(), "primo_giorno": primo, "anni": sorted(anni.values(), key=lambda x: x["anno"]),
+            "mesi": mesi}

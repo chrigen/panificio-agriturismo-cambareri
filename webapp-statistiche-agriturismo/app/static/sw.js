@@ -1,7 +1,7 @@
 // Service worker minimo: rende l'app installabile e tiene in cache solo la grafica.
 // I dati arrivano sempre dalla rete (niente numeri vecchi mostrati come attuali).
-const CACHE = "ac-shell-v2";
-const SHELL = ["/static/style.css?v=2", "/static/app.js?v=2", "/static/vendor/chart.umd.min.js?v=4.6.3",
+const CACHE = "ac-shell-v3";
+const SHELL = ["/static/style.css?v=3", "/static/app.js?v=3", "/static/vendor/chart.umd.min.js?v=4.6.3",
   "/static/fonts/figtree-latin-400-normal.woff2", "/static/fonts/figtree-latin-600-normal.woff2", "/static/fonts/figtree-latin-700-normal.woff2"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

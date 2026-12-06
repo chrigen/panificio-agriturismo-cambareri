@@ -325,6 +325,12 @@ def api_conto(iddoc: int):
     return js(r)
 
 
+@app.get("/api/grafici")
+def api_grafici():
+    today = dt.datetime.now(TZ).date()
+    return js(cached(f"grafici:{today}", lambda: run(Q.grafici, today)))
+
+
 @app.get("/api/altro")
 def api_altro(dal: str = None, al: str = None):
     d, a = _range(dal, al)

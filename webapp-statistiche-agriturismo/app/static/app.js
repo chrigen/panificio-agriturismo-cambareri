@@ -84,6 +84,7 @@ function period() {
 
 function renderPeriodBar() {
   const bar = $("#periodbar");
+  if (state.tab === "grafici") { bar.innerHTML = ""; return; }
   if (state.tab === "oggi") {
     bar.innerHTML = `<div class="date-nav">
       <button id="dprev" aria-label="Giorno prima">‹</button>
@@ -502,6 +503,89 @@ async function viewCosti(v, alive) {
   });
 }
 
+
+// ------------------------------------------------------------ pagina: Grafici
+const YEAR_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+const yearColor = (y) => YEAR_COLORS[((y - 2019) % 8 + 8) % 8];
+async function viewGrafici(v, alive) {
+  const d = await api("grafici");
+  if (!alive()) return;
+  destroyCharts(); serieChart = null;
+  const anni = d.anni;
+  const completi = anni.filter((a) => a.completo);
+  const corrente = anni.find((a) => a.in_corso);
+  const prec = corrente && anni.find((a) => a.anno === corrente.anno - 1);
+  const oggi = parse(d.oggi);
+  const finoA = oggi.toLocaleDateString("it-IT", { day: "numeric", month: "long" });
+  const media = completi.length ? completi.reduce((s, a) => s + a.coperti, 0) / completi.length : null;
+  const best = completi.reduce((b, a) => (!b || a.coperti > b.coperti ? a : b), null);
+  const mostrati = anni.filter((a) => a.completo || a.in_corso);
+  const lineYears = mostrati.slice(-5).map((a) => a.anno);
+
+  v.innerHTML = `
+  ${sec("Coperti per anno", "anni completi")}
+  <div class="card">
+    <div class="chart-box"><canvas id="cAnni"></canvas></div>
+    <div class="legend"><span><i class="box" style="background:var(--series-1)"></i>anno completo</span>${corrente ? `<span><i class="box" style="background:#9dc8f7"></i>${corrente.anno}, fino al ${esc(finoA)}</span>` : ""}</div>
+  </div>
+  <div class="tiles">
+    ${tile("Media anni completi", N(media), `${completi.length === 1 ? "solo il" : completi.length + " anni:"} ${completi.map((a) => a.anno).join(", ")}`)}
+    ${tile("Anno migliore", best ? String(best.anno) : "—", best ? `${N(best.coperti)} coperti` : "")}
+    ${corrente ? tile(`${corrente.anno} fino al ${esc(finoA)}`, N(corrente.coperti_ytd), prec ? `${delta(corrente.coperti_ytd, prec.coperti_ytd)} vs ${prec.anno} stesso periodo` : "") : ""}
+    ${prec && prec.completo ? tile(`${prec.anno} intero`, N(prec.coperti), media ? delta(prec.coperti, media, { label: "vs media" }) : "") : ""}
+  </div>
+
+  ${sec("Coperti mese per mese", "un colore per anno")}
+  <div class="card">
+    <div class="chart-box" style="height:260px"><canvas id="cMesiAnni"></canvas></div>
+    <div class="legend">${lineYears.map((y) => `<span><i style="background:${yearColor(y)};height:${y === oggi.getFullYear() ? 4 : 3}px"></i>${y}${y === oggi.getFullYear() ? " (in corso, tratteggio = mese non finito)" : ""}</span>`).join("")}</div>
+  </div>
+
+  ${sec("Anno per anno", "coperti, conti e incassi")}
+  <div class="card table-scroll"><table class="ytable">
+    <tr><th>Anno</th><th>Coperti</th><th>Conti</th><th>Incasso</th><th>€ a coperto</th><th>Giorni</th></tr>
+    ${anni.slice().reverse().map((a) => `<tr class="${a.completo ? "" : "cur"}"><td>${a.anno}${a.in_corso ? "*" : !a.completo ? "°" : ""}</td><td>${N(a.coperti)}</td><td>${N(a.conti)}</td><td>${E(a.incasso)}</td><td>${a.coperti ? E2(a.incasso / a.coperti) : "—"}</td><td>${N(a.giorni)}</td></tr>`).join("")}
+  </table></div>
+  <p class="note">* anno in corso, fino a oggi. ° anno incompleto: i dati in Easyfatt partono dal ${esc(fmtDay(d.primo_giorno, { weekday: false, year: true }))}.
+  I coperti sono stimati dalle righe COPERTO e dai menù a persona: ${completi.length ? `negli anni completi li ha il ${pct0.format(completi.reduce((s, a) => s + a.conti_con_coperti, 0) / Math.max(1, completi.reduce((s, a) => s + a.conti, 0)))} dei conti` : ""}. Il resto (asporto, camere, conti senza coperto) non conta coperti.</p>`;
+
+  chart($("#cAnni"), {
+    type: "bar",
+    data: { labels: mostrati.map((a) => (a.in_corso ? `${a.anno}*` : String(a.anno))), datasets: [{
+      data: mostrati.map((a) => a.coperti),
+      backgroundColor: mostrati.map((a) => (a.in_corso ? "#9dc8f7" : css("--series-1"))),
+      borderRadius: 4, maxBarThickness: 46,
+    }] },
+    options: { maintainAspectRatio: false, scales: { y: { ...gridY, beginAtZero: true, ticks: { ...gridY.ticks, callback: (x) => int.format(x) } }, x: noGridX },
+      plugins: { tooltip: { callbacks: {
+        title: (it) => { const a = mostrati[it[0].dataIndex]; return a.in_corso ? `${a.anno} fino al ${finoA}` : String(a.anno); },
+        label: (c) => { const a = mostrati[c.dataIndex]; return [` ${N(a.coperti)} coperti`, ` ${N(a.conti)} conti · ${E(a.incasso)}`, a.coperti ? ` ${E2(a.incasso / a.coperti)} a coperto` : ""].filter(Boolean); },
+      } } } },
+  });
+
+  const byYM = {};
+  d.mesi.forEach((r) => (byYM[`${r.anno}-${r.mese}`] = r));
+  chart($("#cMesiAnni"), {
+    type: "line",
+    data: { labels: MESI, datasets: lineYears.map((y) => {
+      const cur = y === oggi.getFullYear();
+      return {
+        label: String(y),
+        data: MESI.map((_, i) => (cur && i > oggi.getMonth() ? null : (byYM[`${y}-${i + 1}`]?.coperti || 0))),
+        borderColor: yearColor(y), backgroundColor: yearColor(y),
+        borderWidth: cur ? 3 : 2, pointRadius: cur ? 3 : 0, pointHoverRadius: 5, tension: .25, spanGaps: false,
+        segment: cur ? { borderDash: (ctx) => (ctx.p1DataIndex === oggi.getMonth() ? [5, 4] : undefined) } : undefined,
+      };
+    }) },
+    options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+      scales: { y: { ...gridY, beginAtZero: true, ticks: { ...gridY.ticks, callback: (x) => int.format(x) } }, x: noGridX },
+      plugins: { tooltip: { itemSort: (a, b) => b.datasetIndex - a.datasetIndex, callbacks: {
+        title: (it) => MESI[it[0].dataIndex],
+        label: (c) => (c.raw == null ? null : ` ${c.dataset.label}: ${N(c.raw)} coperti${+c.dataset.label === oggi.getFullYear() && c.dataIndex === oggi.getMonth() ? " (mese in corso)" : ""}`),
+      } } } },
+  });
+}
+
 // ------------------------------------------------------------ pagina: Altro
 async function viewAltro(v, alive) {
   const [dal, al] = period();
@@ -574,7 +658,7 @@ function contiListWithDay(rows) {
 }
 
 // ------------------------------------------------------------ navigazione
-const VIEWS = { oggi: ["Oggi", viewOggi], andamento: ["Andamento", viewAndamento], menu: ["Menù", viewMenu], costi: ["Costi", viewCosti], altro: ["Altro", viewAltro] };
+const VIEWS = { oggi: ["Oggi", viewOggi], andamento: ["Andamento", viewAndamento], grafici: ["Grafici", viewGrafici], menu: ["Menù", viewMenu], costi: ["Costi", viewCosti], altro: ["Altro", viewAltro] };
 let seq = 0;
 async function show() {
   const my = ++seq;
