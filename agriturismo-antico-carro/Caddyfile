@@ -1,0 +1,16 @@
+:{$PORT:8080} {
+	root * /srv
+	encode zstd gzip
+	file_server
+	@static path /img/* /style.css /app.js
+	header @static Cache-Control "public, max-age=2592000"
+	header /*.html Cache-Control "public, max-age=300"
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+	handle_errors {
+		rewrite * /index.html
+		file_server
+	}
+}
