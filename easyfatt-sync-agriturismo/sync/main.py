@@ -155,8 +155,36 @@ def sync_once(drive):
                 os.remove(p)
 
 
+def run_diag():
+    """Query di sola lettura da DIAG_SQL_B64 (separate da riga ';;'), risultato nei log [diag]."""
+    import base64
+
+    raw = os.environ.get("DIAG_SQL_B64")
+    if not raw:
+        return
+    text = base64.b64decode(raw).decode()
+    with psycopg.connect(DB) as pg:
+        pg.execute("SET TRANSACTION READ ONLY")
+        for i, q in enumerate(x for x in text.split("\n;;\n") if x.strip()):
+            try:
+                cur = pg.execute(q)
+                cols = [d.name for d in cur.description or []]
+                print(f"[diag] #{i} {json.dumps(cols)}", flush=True)
+                for row in cur.fetchmany(400):
+                    print(f"[diag] #{i} " + json.dumps(row, default=str, ensure_ascii=False)[:3000], flush=True)
+            except Exception as e:
+                print(f"[diag] #{i} ERRORE {e}", flush=True)
+                pg.rollback()
+                pg.execute("SET TRANSACTION READ ONLY")
+    print("[diag] fine", flush=True)
+
+
 def main():
     init_meta()
+    try:
+        run_diag()
+    except Exception as e:
+        log(f"diag fallita: {e}")
     while not os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON"):
         log("manca GOOGLE_SERVICE_ACCOUNT_JSON: impostala su Railway, intanto aspetto")
         time.sleep(600)
