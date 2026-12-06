@@ -48,6 +48,7 @@ def _selftest():
         nov = (dt.date(2026, 11, 1), dt.date(2026, 11, 30))
         checks = [
             ("ultimo_giorno", lambda db: Q.ultimo_giorno_con_vendite(db, today)),
+            ("grafici_anni", lambda db: Q.grafici(db, today)["anni"]),
             ("kpi_nov", lambda db: Q.kpi_with_prev(db, *nov)),
             ("serie_nov", lambda db: [(p["b"], round(p["incasso"]), p["coperti"]) for p in Q.series(db, *nov)["points"]][:31]),
             ("settimana_anno", lambda db: Q.weekdays(db, dt.date(2026, 1, 1), today)),
