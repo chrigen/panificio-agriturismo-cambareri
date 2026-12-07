@@ -54,6 +54,7 @@ def _selftest():
             ("grafici_anni", lambda db: Q.grafici(db, today)["anni"]),
             ("fatture_anno", lambda db: {k: v for k, v in Q.fatture(db, dt.date(today.year, 1, 1), today).items() if k in ("cur", "prev")}),
             ("fatture_clienti", lambda db: [(r["k"], r["fatture"], round(r["totale"])) for r in Q.fatture(db, dt.date(today.year, 1, 1), today)["clienti"][:12]]),
+            ("fornitori_storico", lambda db: [(f["k"], f["idanagr"], (lambda h: (len(h["registrate"]), len(h["sdi"]), [(a["anno"], round(a["sdi"]), round(a["registrate"])) for a in h["anni"]]))(Q.fornitore(db, f["idanagr"], f["k"]))) for f in Q.costi(db, dt.date(today.year, 1, 1), today)["fornitori"][:4]]),
             ("fatture_scartate", lambda db: len(Q.fatture(db, dt.date(today.year, 1, 1), today)["scartate"])),
             ("kpi_nov", lambda db: Q.kpi_with_prev(db, *nov)),
             ("serie_nov", lambda db: [(p["b"], round(p["incasso"]), p["coperti"]) for p in Q.series(db, *nov)["points"]][:31]),
@@ -354,6 +355,14 @@ def api_fatture(dal: str = None, al: str = None):
 def api_fatture_cliente(key: str):
     key = key.strip()[:200]
     return js(cached(f"fattcli:{key}", lambda: run(Q.fatture_cliente, key)))
+
+
+@app.get("/api/fornitore")
+def api_fornitore(id: int = None, nome: str = None):
+    if id is None and not nome:
+        raise HTTPException(400, "fornitore mancante")
+    nome = (nome or "").strip()[:200] or None
+    return js(cached(f"forn:{id}:{nome}", lambda: run(Q.fornitore, id, nome)))
 
 
 @app.get("/api/grafici")

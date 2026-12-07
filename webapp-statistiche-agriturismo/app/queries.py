@@ -244,7 +244,7 @@ def non_venduti(db, dal, al):
 
 FATT = """
 fatt AS (
-  SELECT d.iddoc, d.data, d.numdoc, btrim(COALESCE(d.anagr_nome, 'Senza nome')) AS fornitore,
+  SELECT d.iddoc, d.data, d.numdoc, d.idanagr, btrim(COALESCE(d.anagr_nome, 'Senza nome')) AS fornitore,
          COALESCE(d.totnetto, 0)::float8 AS netto, COALESCE(d.totdoc, 0)::float8 AS tot,
          d.tipodoc, COALESCE(d.pagam_saldato, 1) AS saldato, COALESCE(d.pagam_importodasaldare, 0)::float8 AS dasaldare,
          d.pagamento
@@ -261,8 +261,8 @@ def costi(db, dal, al):
     cur = db.one(tot_sql, p)
     prev = db.one(tot_sql, {"dal": pdal, "al": pal})
     fornitori_sql = with_(FATT) + """
-    SELECT fornitore AS k, sum(netto) AS netto, count(*) AS fatture
-    FROM fatt WHERE data BETWEEN %(dal)s AND %(al)s GROUP BY 1 ORDER BY 2 DESC"""
+    SELECT fornitore AS k, max(idanagr) AS idanagr, sum(netto) AS netto, count(*) AS fatture
+    FROM fatt WHERE data BETWEEN %(dal)s AND %(al)s GROUP BY 1 ORDER BY 3 DESC"""
     forn = db.all(fornitori_sql, p)
     fprev = {r["k"]: r for r in db.all(fornitori_sql, {"dal": pdal, "al": pal})}
     for r in forn:
@@ -281,10 +281,10 @@ def costi(db, dal, al):
                 AND data <= %(al)s) AS costi_netto
     FROM m ORDER BY 1""", {"dal": m_dal, "al": m_al})
     ultime = db.all(with_(FATT) + """
-    SELECT iddoc, data, numdoc, fornitore, netto, tot, pagamento, saldato, dasaldare
+    SELECT iddoc, data, numdoc, idanagr, fornitore, netto, tot, pagamento, saldato, dasaldare
     FROM fatt WHERE data BETWEEN %(dal)s AND %(al)s ORDER BY data DESC, iddoc DESC LIMIT 40""", p)
     da_pagare = db.all(with_(FATT) + """
-    SELECT iddoc, data, numdoc, fornitore, tot, dasaldare, pagamento
+    SELECT iddoc, data, numdoc, idanagr, fornitore, tot, dasaldare, pagamento
     FROM fatt WHERE saldato = 0 AND dasaldare > 0 AND data BETWEEN %(dal)s AND %(al)s
     ORDER BY data DESC LIMIT 100""", p)
     incassi = db.one(with_(DOCS) + "SELECT COALESCE(sum(netto),0) AS netto FROM docs WHERE giorno BETWEEN %(dal)s AND %(al)s", p)
@@ -494,3 +494,38 @@ def fatture_cliente(db, key):
     SELECT extract(year FROM datadoc)::int AS anno, count(*) AS fatture, sum(totale) AS totale
     FROM fe WHERE cliente_key = %(k)s GROUP BY 1 ORDER BY 1""", {"k": key})
     return {"fatture": rows, "anni": anni}
+
+
+
+def fornitore(db, idanagr, nome=None):
+    """Storico di un fornitore: fatture registrate in Easyfatt e fatture ricevute dallo SdI."""
+    anag = db.one("""SELECT idanagr, btrim(nome) AS nome, NULLIF(btrim(partitaiva), '') AS piva,
+                            NULLIF(btrim(codicefiscale), '') AS cf, btrim(citta) AS citta
+                     FROM easyfatt.tanagrafica WHERE idanagr = %(id)s""", {"id": idanagr}) if idanagr else None
+    registrate = db.all(with_(FATT) + """
+    SELECT iddoc, data, numdoc, netto, tot, pagamento, saldato, dasaldare, tipodoc FROM fatt
+    WHERE (%(id)s::int IS NOT NULL AND idanagr = %(id)s) OR (%(id)s::int IS NULL AND fornitore = %(nome)s)
+    ORDER BY data DESC, iddoc DESC""", {"id": idanagr, "nome": nome})
+    keys = [k for k in ((anag or {}).get("piva"), (anag or {}).get("cf")) if k]
+    sdi = []
+    if keys:
+        sdi = db.all("""
+        SELECT DISTINCT ON (upper(btrim(numdoc)), datadoc) upper(btrim(numdoc)) AS numdoc, datadoc, tipodocfe,
+               totnetto::float8 AS netto, totdovuto::float8 AS tot, dataricezione
+        FROM easyfatt.tagyo
+        WHERE acq = 1 AND btrim(codicefiscale) = ANY(%(k)s) AND datadoc IS NOT NULL
+        ORDER BY upper(btrim(numdoc)), datadoc, dataorastato DESC NULLS LAST""", {"k": keys})
+        sdi.sort(key=lambda r: (r["datadoc"], r["numdoc"]), reverse=True)
+    reg_keys = {((r["numdoc"] or "").strip().upper(), r["data"]) for r in registrate}
+    for r in sdi:
+        r["registrata"] = (r["numdoc"], r["datadoc"]) in reg_keys
+    anni = {}
+    for r in sdi:
+        a = anni.setdefault(r["datadoc"].year, {"anno": r["datadoc"].year, "sdi": 0.0, "registrate": 0.0, "n": 0})
+        a["sdi"] += r["tot"] or 0
+        a["n"] += 1
+    for r in registrate:
+        a = anni.setdefault(r["data"].year, {"anno": r["data"].year, "sdi": 0.0, "registrate": 0.0, "n": 0})
+        a["registrate"] += r["tot"] or 0
+    return {"anag": anag, "nome": (anag or {}).get("nome") or nome, "registrate": registrate, "sdi": sdi,
+            "anni": sorted(anni.values(), key=lambda x: x["anno"])}

@@ -487,16 +487,17 @@ async function viewCosti(v, alive, inFatture = false) {
   <div class="card"><div class="chart-box"><canvas id="cMesi"></canvas></div>
     <div class="legend"><span><i class="box" style="background:var(--series-1)"></i>incassi netti</span><span><i class="box" style="background:var(--series-2)"></i>fatture fornitori</span></div></div>
 
-  ${sec("Fornitori", `${d.fornitori.length} nel periodo`)}
-  <div class="card">${hbars(d.fornitori.slice(0, 15), { val: "netto", prev: "prev_netto", meta: (r) => `<span>${N(r.fatture)} fatture</span><span>${delta(r.netto, r.prev_netto, { invert: true, label: "vs anno prima" })}</span>` })}${prevLegend}</div>
+  ${sec("Fornitori", `${d.fornitori.length} nel periodo · tocca per lo storico`)}
+  <div class="card" id="fornbars">${hbars(d.fornitori.slice(0, 15), { click: true, val: "netto", prev: "prev_netto", meta: (r) => `<span>${N(r.fatture)} fatture</span><span>${delta(r.netto, r.prev_netto, { invert: true, label: "vs anno prima" })}</span>` })}${prevLegend}</div>
 
   ${sec("Fatture non saldate",  d.da_pagare.length ? E(d.da_pagare.reduce((s, r) => s + r.dasaldare, 0)) : "")}
-  <div class="card pad0"><div class="list">${d.da_pagare.map((r) => `<div class="li"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.dasaldare)}</div></div>`).join("") || '<div class="empty">Nessuna fattura del periodo risulta da saldare in Easyfatt</div>'}</div></div>
+  <div class="card pad0"><div class="list">${d.da_pagare.map((r) => `<div class="li click forn-row" data-forn="${r.idanagr ?? ""}" data-fnome="${esc(r.fornitore)}"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.dasaldare)}</div></div>`).join("") || '<div class="empty">Nessuna fattura del periodo risulta da saldare in Easyfatt</div>'}</div></div>
 
   ${sec("Ultime fatture")}
-  <div class="card pad0"><div class="list">${d.ultime.map((r) => `<div class="li"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.tot)}<small>${E2(r.netto)} imp.</small></div></div>`).join("") || '<div class="empty">Nessuna fattura nel periodo</div>'}</div></div>`;
+  <div class="card pad0"><div class="list">${d.ultime.map((r) => `<div class="li click forn-row" data-forn="${r.idanagr ?? ""}" data-fnome="${esc(r.fornitore)}"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.tot)}<small>${E2(r.netto)} imp.</small></div></div>`).join("") || '<div class="empty">Nessuna fattura nel periodo</div>'}</div></div>`;
 
   if (inFatture) bindFattSubnav(v);
+  v.querySelectorAll("#fornbars .bar-row.click").forEach((el) => (el.onclick = () => { const f = d.fornitori[+el.dataset.i]; openFornitore(f.idanagr, f.k); }));
   chart($("#cMesi"), {
     type: "bar",
     data: { labels: d.mesi.map((r) => { const x = parse(r.mese); return `${MESI[x.getMonth()]} ${String(x.getFullYear()).slice(2)}`; }), datasets: [
@@ -620,6 +621,38 @@ async function openCliente(key) {
       <div style="height:22px"></div>
       <table>${f.map((r) => `<tr><td>n. ${esc(r.numdoc)}<br><small style="color:var(--text-3)">${esc(fmtDay(r.datadoc, { year: true }))}${r.tipo !== "Fattura" ? " · nota di credito" : ""}</small></td><td class="n">${E2(r.totale)}</td></tr>`).join("")}
       <tr class="tot"><td>Totale</td><td class="n">${E2(tot)}</td></tr></table>`);
+  } catch (err) {
+    openSheet(`<div class="err">${esc(err.message)}</div>`);
+  }
+}
+
+
+document.addEventListener("click", (e) => {
+  const row = e.target.closest(".forn-row");
+  if (row) openFornitore(row.dataset.forn ? +row.dataset.forn : null, row.dataset.fnome);
+});
+async function openFornitore(id, nome) {
+  openSheet(`<div class="empty">Carico lo storico…</div>`);
+  try {
+    const d = await api("fornitore", { id, nome: id ? null : nome });
+    const an = d.anag || {};
+    const regTot = d.registrate.reduce((s, r) => s + (r.tot || 0), 0);
+    const sdiTot = d.sdi.reduce((s, r) => s + (r.tot || 0), 0);
+    const daSaldare = d.registrate.filter((r) => r.saldato === 0 && r.dasaldare > 0);
+    const useSdi = d.sdi.length > 0;
+    const max = Math.max(1, ...d.anni.map((a) => (useSdi ? a.sdi : a.registrate)));
+    const fattRow = (r, reg) => `<tr><td>n. ${esc(r.numdoc || "—")}<br><small style="color:var(--text-3)">${esc(fmtDay(reg ? r.data : r.datadoc, { year: true }))}${reg ? ` · ${esc(r.pagamento || "")}` : ""}</small>
+      ${reg ? (r.saldato === 0 && r.dasaldare > 0 ? '<span class="tag warn">da saldare</span>' : "") : (r.registrata ? '<span class="tag">registrata</span>' : "")}</td>
+      <td class="n">${E2(r.tot)}${r.netto != null ? `<br><small style="color:var(--text-3)">${E2(r.netto)} imp.</small>` : ""}</td></tr>`;
+    openSheet(`<h3>${esc(d.nome || "Fornitore")}</h3>
+      <div class="meta">${an.piva ? `P.IVA ${esc(an.piva)}` : an.cf ? `CF ${esc(an.cf)}` : ""}${an.citta ? ` · ${esc(an.citta)}` : ""}<br>
+        ${useSdi ? `${N(d.sdi.length)} fatture ricevute dallo SdI per <b>${E(sdiTot)}</b> · ` : ""}${N(d.registrate.length)} registrate in Easyfatt per <b>${E(regTot)}</b>
+        ${daSaldare.length ? `<br><b style="color:var(--bad)">Da saldare: ${E2(daSaldare.reduce((s, r) => s + r.dasaldare, 0))}</b> (${daSaldare.length} fatture)` : ""}</div>
+      ${d.anni.length ? `<div class="minibars">${d.anni.map((a) => { const val = useSdi ? a.sdi : a.registrate; return `<div style="height:${Math.max(2, val / max * 100)}%"><b>${moneyTick(val)}</b><span>${a.anno}</span></div>`; }).join("")}</div><div style="height:22px"></div>` : ""}
+      ${d.registrate.length ? `<div class="sec" style="margin:10px 0 4px"><h2 style="font-size:18px">Registrate in Easyfatt</h2></div>
+      <table>${d.registrate.slice(0, 200).map((r) => fattRow(r, true)).join("")}</table>` : ""}
+      ${useSdi ? `<div class="sec" style="margin:16px 0 4px"><h2 style="font-size:18px">Ricevute dallo SdI</h2><span class="hint">tutte, anche non registrate</span></div>
+      <table>${d.sdi.slice(0, 300).map((r) => fattRow(r, false)).join("")}</table>` : `<p class="note">Nessuna fattura elettronica ricevuta trovata per questo fornitore (manca la partita IVA in anagrafica?).</p>`}`);
   } catch (err) {
     openSheet(`<div class="err">${esc(err.message)}</div>`);
   }
