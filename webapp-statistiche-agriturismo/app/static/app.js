@@ -78,6 +78,8 @@ const state = {
   menuCat: null,
   menuSort: "incasso",
   fattSub: store.get("fattSub", "emesse"),
+  emView: store.get("emView", "aziende"),
+  riView: store.get("riView", "aziende"),
   fattPreset: store.get("fattPreset", "y" + new Date().getFullYear()),
   fattCustom: store.get("fattCustom", null),
   primoAnno: store.get("primoAnno", 2019),
@@ -568,17 +570,19 @@ async function viewFatture(v, alive) {
     <div class="big">${E(c.totale)} <small class="imp">${E(c.imponibile)} imp.${c.stimato ? "*" : ""}</small></div>
   </div>
 
-  ${sec("Fatture inviate", `${N(d.elenco.length)}`)}
-  <input class="search" id="fq" type="search" placeholder="Cerca per ditta o numero…" autocomplete="off">
-  <div class="card pad0" id="flist"></div>
-
-  ${sec("Fatturato per azienda", `${N(d.clienti.length)} aziende`)}
-  <input class="search" id="cq" type="search" placeholder="Cerca una ditta…" autocomplete="off">
-  <div class="card pad0" id="clist"></div>
-  <p class="note">Le aziende sono raggruppate per partita IVA (o codice fiscale): la stessa ditta scritta in modi diversi conta una volta sola. Tocca un'azienda per il report delle sue fatture.</p>
-
   ${sec("Fatturato per mese", "IVA inclusa")}
   <div class="card"><div class="chart-box"><canvas id="cFattMesi"></canvas></div></div>
+
+  ${listSwitch("emView", [["aziende", `Per azienda · ${N(d.clienti.length)}`], ["elenco", `Elenco · ${N(d.elenco.length)}`]])}
+  <div id="emAziende" ${state.emView === "elenco" ? "hidden" : ""}>
+    <input class="search" id="cq" type="search" placeholder="Cerca una ditta…" autocomplete="off">
+    <div class="card pad0" id="clist"></div>
+    <p class="note">Le aziende sono raggruppate per partita IVA (o codice fiscale): la stessa ditta scritta in modi diversi conta una volta sola. Tocca un'azienda per il report delle sue fatture.</p>
+  </div>
+  <div id="emElenco" ${state.emView === "elenco" ? "" : "hidden"}>
+    <input class="search" id="fq" type="search" placeholder="Cerca per ditta o numero…" autocomplete="off">
+    <div class="card pad0" id="flist"></div>
+  </div>
 
   ${d.scartate.length ? `${sec("Scartate dallo SdI, da reinviare", `${d.scartate.length}`)}
   <div class="card pad0"><div class="list">${d.scartate.map((r) => `<div class="li"><div class="t">${esc(r.numdoc)} · ${esc(r.nome || "")}</div><div class="s">${esc(fmtDay(r.datadoc, { weekday: false, year: true }))} · ${esc(r.descstato || "scartata")}</div><div class="v">${E2(r.totale)}</div></div>`).join("")}</div></div>
@@ -613,6 +617,7 @@ async function viewFatture(v, alive) {
   renderInvoices(20); renderClients(20);
   $("#fq").oninput = () => renderInvoices(20);
   $("#cq").oninput = () => renderClients(20);
+  bindListSwitch(v, "emView", { aziende: "#emAziende", elenco: "#emElenco" });
   bindFattSubnav(v);
   monthChart("cFattMesi", d.mesi, "totale", "Fatturato");
 }
@@ -631,17 +636,19 @@ async function viewRicevute(v, alive) {
     <div class="big">${E(c.totale)} <small class="imp">${E(c.imponibile)} imp.${impNote}</small></div>
   </div>
 
-  ${sec("Fatture ricevute", `${N(d.elenco.length)}`)}
-  <input class="search" id="rq" type="search" placeholder="Cerca per fornitore o numero…" autocomplete="off">
-  <div class="card pad0" id="rlist"></div>
-
-  ${sec("Spesa per fornitore", `${N(d.fornitori.length)} fornitori`)}
-  <input class="search" id="pq" type="search" placeholder="Cerca un fornitore…" autocomplete="off">
-  <div class="card pad0" id="plist2"></div>
-  <p class="note">Fornitori raggruppati per partita IVA. Tocca un fornitore per il report delle sue fatture.</p>
-
   ${sec("Fatture ricevute per mese", "IVA inclusa")}
   <div class="card"><div class="chart-box"><canvas id="cRicMesi"></canvas></div></div>
+
+  ${listSwitch("riView", [["aziende", `Per fornitore · ${N(d.fornitori.length)}`], ["elenco", `Elenco · ${N(d.elenco.length)}`]])}
+  <div id="riAziende" ${state.riView === "elenco" ? "hidden" : ""}>
+    <input class="search" id="pq" type="search" placeholder="Cerca un fornitore…" autocomplete="off">
+    <div class="card pad0" id="plist2"></div>
+    <p class="note">Fornitori raggruppati per partita IVA. Tocca un fornitore per il report delle sue fatture.</p>
+  </div>
+  <div id="riElenco" ${state.riView === "elenco" ? "" : "hidden"}>
+    <input class="search" id="rq" type="search" placeholder="Cerca per fornitore o numero…" autocomplete="off">
+    <div class="card pad0" id="rlist"></div>
+  </div>
   ${impNote ? `<p class="note">* Il registro SdI riporta l'imponibile solo da fine 2025; per le fatture precedenti lo prendo dalla registrazione in Easyfatt quando c'è. ${N(c.senza_imponibile)} fatture del periodo non hanno l'imponibile, quindi la cifra "imp." è parziale.</p>` : ""}
   <p class="note">Fonte: registro delle fatture elettroniche ricevute dallo SdI, tutte, anche quelle non registrate in Easyfatt.</p>`;
 
@@ -672,10 +679,21 @@ async function viewRicevute(v, alive) {
   renderList(20); renderForn(20);
   $("#rq").oninput = () => renderList(20);
   $("#pq").oninput = () => renderForn(20);
+  bindListSwitch(v, "riView", { aziende: "#riAziende", elenco: "#riElenco" });
   bindFattSubnav(v);
   monthChart("cRicMesi", d.mesi, "totale", "Fatture ricevute", css("--series-2"));
 }
 
+function listSwitch(key, opts) {
+  return `<div class="subnav" style="margin-top:18px"><div class="seg" data-switch="${key}">${opts.map(([k, l]) => `<button data-v="${k}" class="${(state[key] || "aziende") === k ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
+}
+function bindListSwitch(v, key, panes) {
+  v.querySelectorAll(`[data-switch="${key}"] button`).forEach((b) => (b.onclick = () => {
+    state[key] = b.dataset.v; store.set(key, state[key]);
+    v.querySelectorAll(`[data-switch="${key}"] button`).forEach((x) => x.classList.toggle("on", x === b));
+    Object.entries(panes).forEach(([k, sel]) => { $(sel).hidden = k !== state[key]; });
+  }));
+}
 function monthChart(id, mesi, field, label, color) {
   chart($("#" + id), {
     type: "bar",
