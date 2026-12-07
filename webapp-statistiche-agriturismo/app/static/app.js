@@ -75,6 +75,9 @@ const state = {
   metric: "incasso",
   menuCat: null,
   menuSort: "incasso",
+  fattSub: store.get("fattSub", "emesse"),
+  clientSort: "totale",
+  clientAll: false,
 };
 function period() {
   if (state.preset === "custom" && state.custom) return state.custom;
@@ -459,15 +462,16 @@ function quadrants(rows) {
 }
 
 // ------------------------------------------------------------ pagina: Costi
-async function viewCosti(v, alive) {
+async function viewCosti(v, alive, inFatture = false) {
   const [dal, al] = period();
   const d = await api("costi", { dal, al });
   if (!alive()) return;
   destroyCharts(); serieChart = null;
   const ratio = d.incassi_netto ? d.cur.netto / d.incassi_netto : null;
   v.innerHTML = `
+  ${inFatture ? fattSubnav() : ""}
   <div class="card hero">
-    <div class="label">Fatture fornitori del periodo (imponibile)</div>
+    <div class="label">Fatture fornitori registrate (imponibile)</div>
     <div class="big">${E(d.cur.netto)}</div>
     <div class="deltas"><span>${delta(d.cur.netto, d.prev.netto, { invert: true, money: true })} vs anno prima</span><span>${N(d.cur.fatture)} fatture</span></div>
   </div>
@@ -492,6 +496,7 @@ async function viewCosti(v, alive) {
   ${sec("Ultime fatture")}
   <div class="card pad0"><div class="list">${d.ultime.map((r) => `<div class="li"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.tot)}<small>${E2(r.netto)} imp.</small></div></div>`).join("") || '<div class="empty">Nessuna fattura nel periodo</div>'}</div></div>`;
 
+  if (inFatture) bindFattSubnav(v);
   chart($("#cMesi"), {
     type: "bar",
     data: { labels: d.mesi.map((r) => { const x = parse(r.mese); return `${MESI[x.getMonth()]} ${String(x.getFullYear()).slice(2)}`; }), datasets: [
@@ -504,6 +509,121 @@ async function viewCosti(v, alive) {
   });
 }
 
+
+
+// ------------------------------------------------------------ pagina: Fatture (emesse /A e fornitori)
+async function viewFatture(v, alive) {
+  if (state.fattSub === "fornitori") return viewCosti(v, alive, true);
+  const [dal, al] = period();
+  const d = await api("fatture", { dal, al });
+  if (!alive()) return;
+  destroyCharts(); serieChart = null;
+  const c = d.cur, p = d.prev;
+  const media = c.fatture ? c.totale / c.fatture : null, pmedia = p.fatture ? p.totale / p.fatture : null;
+  v.innerHTML = `
+  ${fattSubnav()}
+  <div class="card hero">
+    <div class="label">Fatturato emesso (serie /A), IVA inclusa</div>
+    <div class="big">${E(c.totale)}</div>
+    <div class="deltas"><span>${delta(c.totale, p.totale, { money: true })} vs anno prima</span><span>${E(c.imponibile)} imponibile${c.stimato ? "*" : ""}</span></div>
+  </div>
+  <div class="tiles">
+    ${tile("Fatture", N(c.fatture), delta(c.fatture, p.fatture))}
+    ${tile("Clienti", N(c.clienti), `${N(p.clienti)} l'anno prima`)}
+    ${tile("Fattura media", E(media), delta(media, pmedia))}
+    ${tile("Note di credito", N(c.note), c.note ? "nel periodo" : "nessuna")}
+  </div>
+
+  ${sec("Fatturato per mese", "ultimi 12 mesi, IVA inclusa")}
+  <div class="card"><div class="chart-box"><canvas id="cFattMesi"></canvas></div>
+    <div class="legend"><span><i class="box" style="background:var(--series-1)"></i>fatturato</span><span><i class="box" style="background:var(--prev)"></i>stesso mese anno prima</span></div></div>
+
+  ${sec("Clienti e ditte", `${N(d.clienti.length)} nel periodo`)}
+  <div class="toolbar">
+    <input class="search" id="cq" type="search" placeholder="Cerca una ditta…" autocomplete="off">
+    <div class="seg" id="csort">${[["totale", "Fatturato"], ["fatture", "N. fatture"], ["crescita", "Crescita"]].map(([k, l]) => `<button data-s="${k}" class="${state.clientSort === k ? "on" : ""}">${l}</button>`).join("")}</div>
+  </div>
+  <div class="card pad0" id="clist"></div>
+  <p class="note">Le ditte sono raggruppate per partita IVA (o codice fiscale), quindi lo stesso cliente scritto in modi diversi conta una volta sola. Tocca una ditta per vedere tutte le sue fatture, anno per anno.</p>
+
+  ${d.persi.length ? `${sec("Clienti dell'anno prima, non ancora tornati", `${d.persi.length}`)}
+  <div class="card pad0"><div class="list">${d.persi.map((r) => `<div class="li click client-row" data-key="${esc(r.key)}"><div class="t">${esc(r.k)}</div><div class="s">${N(r.fatture)} fatture · ultima ${esc(fmtDay(r.ultima, { weekday: false, year: true }))}</div><div class="v">${E(r.totale)}<small>anno prima</small></div></div>`).join("")}</div></div>` : ""}
+
+  ${sec("Fatture del periodo", `${N(d.elenco.length)}`)}
+  <div class="card pad0" id="flist"></div>
+
+  ${d.scartate.length ? `${sec("Scartate dallo SdI, da reinviare", `${d.scartate.length}`)}
+  <div class="card pad0"><div class="list">${d.scartate.map((r) => `<div class="li"><div class="t">${esc(r.numdoc)} · ${esc(r.nome || "")}</div><div class="s">${esc(fmtDay(r.datadoc, { weekday: false, year: true }))} · ${esc(r.descstato || "scartata")}</div><div class="v">${E2(r.totale)}</div></div>`).join("")}</div></div>
+  <p class="note">Sono le fatture dell'ultimo anno per cui nel registro c'è solo l'invio scartato. Se le avete già reinviate con un altro numero, ignoratele.</p>` : ""}
+  ${c.stimato ? `<p class="note">* Per le fatture più vecchie il registro SdI non riporta l'imponibile: lo stimo togliendo l'IVA al 10%.</p>` : ""}
+  <p class="note">Fonte: registro delle fatture elettroniche inviate allo SdI (serie /A). Per ogni numero conta l'ultimo invio valido; le scartate non sono sommate.</p>`;
+
+  const renderClients = () => {
+    const q = ($("#cq").value || "").trim().toLowerCase();
+    const sorters = { totale: (a, b) => b.totale - a.totale, fatture: (a, b) => b.fatture - a.fatture, crescita: (a, b) => (b.totale - b.prev_totale) - (a.totale - a.prev_totale) };
+    const rows = d.clienti.filter((r) => !q || r.k.toLowerCase().includes(q) || (r.piva || "").includes(q)).sort(sorters[state.clientSort]);
+    const tot = d.clienti.reduce((s, r) => s + r.totale, 0) || 1;
+    const max = Math.max(1, ...rows.map((r) => r.totale));
+    $("#clist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, state.clientAll ? 1000 : 25).map((r, i) => `
+      <div class="li click client-row" data-key="${esc(r.key)}">
+        <div class="t"><span class="rank">${i + 1}</span>${esc(r.k)}</div>
+        <div class="s">${N(r.fatture)} ${r.fatture === 1 ? "fattura" : "fatture"} · ${pct0.format(r.totale / tot)} del totale · ${r.prev_totale ? delta(r.totale, r.prev_totale, { label: "vs anno prima" }) : "nuovo cliente"}</div>
+        <div class="v">${E(r.totale)}<small>ultima ${esc(fmtDay(r.ultima, { weekday: false }))}</small></div>
+        <div style="grid-column:1/-1;height:4px;background:var(--heat-0);border-radius:2px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${(r.totale / max * 100).toFixed(1)}%;background:var(--series-1)"></div></div>
+      </div>`).join("")}</div>${rows.length > 25 && !state.clientAll ? `<button class="more" id="cmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessuna ditta trovata</div>`;
+    const m = $("#cmore");
+    if (m) m.onclick = () => { state.clientAll = true; renderClients(); };
+  };
+  const renderInvoices = (limit) => {
+    $("#flist").innerHTML = d.elenco.length ? `<div class="list">${d.elenco.slice(0, limit).map((r) => `<div class="li click client-row" data-key="${esc(r.key)}">
+      <div class="t">${esc(r.nome)}${r.tipo !== "Fattura" ? '<span class="tag warn">nota di credito</span>' : ""}</div>
+      <div class="s">n. ${esc(r.numdoc)} · ${esc(fmtDay(r.datadoc, { year: true }))}</div>
+      <div class="v">${E2(r.totale)}<small>${E2(r.imponibile)} imp.${r.imponibile_stimato ? "*" : ""}</small></div></div>`).join("")}</div>${d.elenco.length > limit ? `<button class="more" id="fmore">Mostra tutte (${d.elenco.length})</button>` : ""}` : `<div class="empty">Nessuna fattura nel periodo</div>`;
+    const m = $("#fmore");
+    if (m) m.onclick = () => renderInvoices(1000);
+  };
+  renderClients(); renderInvoices(15);
+  $("#cq").oninput = () => renderClients();
+  v.querySelectorAll("#csort button").forEach((b) => (b.onclick = () => { state.clientSort = b.dataset.s; v.querySelectorAll("#csort button").forEach((x) => x.classList.toggle("on", x === b)); renderClients(); }));
+  bindFattSubnav(v);
+
+  chart($("#cFattMesi"), {
+    type: "bar",
+    data: { labels: d.mesi.map((r) => { const x = parse(r.mese); return `${MESI[x.getMonth()]} ${String(x.getFullYear()).slice(2)}`; }), datasets: [
+      { label: "Fatturato", data: d.mesi.map((r) => r.totale), backgroundColor: css("--series-1"), borderRadius: 4, maxBarThickness: 20 },
+      { label: "Anno prima", data: d.mesi.map((r) => r.prev_totale), backgroundColor: css("--prev"), borderRadius: 4, maxBarThickness: 20 },
+    ] },
+    options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false }, datasets: { bar: { categoryPercentage: .72, barPercentage: .9 } },
+      scales: { y: { ...gridY, beginAtZero: true, ticks: { ...gridY.ticks, callback: moneyTick } }, x: noGridX },
+      plugins: { tooltip: { callbacks: { label: (x) => ` ${x.dataset.label}: ${E(x.raw)}` } } } },
+  });
+}
+const fattSubnav = () => `<div class="subnav"><div class="seg" id="fsub"><button data-f="emesse" class="${state.fattSub !== "fornitori" ? "on" : ""}">Emesse ai clienti</button><button data-f="fornitori" class="${state.fattSub === "fornitori" ? "on" : ""}">Fornitori</button></div></div>`;
+function bindFattSubnav(v) {
+  v.querySelectorAll("#fsub button").forEach((b) => (b.onclick = () => { state.fattSub = b.dataset.f; store.set("fattSub", state.fattSub); show(); }));
+}
+document.addEventListener("click", (e) => {
+  const row = e.target.closest(".client-row[data-key]");
+  if (row) openCliente(row.dataset.key);
+});
+async function openCliente(key) {
+  openSheet(`<div class="empty">Carico le fatture…</div>`);
+  try {
+    const d = await api("fatture/cliente", { key });
+    const f = d.fatture;
+    if (!f.length) { openSheet(`<div class="empty">Nessuna fattura</div>`); return; }
+    const tot = f.reduce((s, r) => s + r.totale, 0);
+    const max = Math.max(1, ...d.anni.map((a) => a.totale));
+    openSheet(`<h3>${esc(f[0].nome)}</h3>
+      <div class="meta">${f[0].piva ? `P.IVA / CF ${esc(f[0].piva)} · ` : ""}${N(f.length)} documenti dal ${esc(fmtDay(f[f.length - 1].datadoc, { weekday: false, year: true }))} · in tutto <b>${E(tot)}</b></div>
+      <div class="minibars">${d.anni.map((a) => `<div style="height:${Math.max(2, a.totale / max * 100)}%"><b>${moneyTick(a.totale)}</b><span>${a.anno}</span></div>`).join("")}</div>
+      <div style="height:22px"></div>
+      <table>${f.map((r) => `<tr><td>n. ${esc(r.numdoc)}<br><small style="color:var(--text-3)">${esc(fmtDay(r.datadoc, { year: true }))}${r.tipo !== "Fattura" ? " · nota di credito" : ""}</small></td><td class="n">${E2(r.totale)}</td></tr>`).join("")}
+      <tr class="tot"><td>Totale</td><td class="n">${E2(tot)}</td></tr></table>`);
+  } catch (err) {
+    openSheet(`<div class="err">${esc(err.message)}</div>`);
+  }
+}
 
 // ------------------------------------------------------------ pagina: Grafici
 const YEAR_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
@@ -684,7 +804,7 @@ async function checkVersion() {
 }
 
 // ------------------------------------------------------------ navigazione
-const VIEWS = { oggi: ["Oggi", viewOggi], andamento: ["Andamento", viewAndamento], grafici: ["Grafici", viewGrafici], menu: ["Menù", viewMenu], costi: ["Costi", viewCosti], altro: ["Altro", viewAltro] };
+const VIEWS = { oggi: ["Oggi", viewOggi], andamento: ["Andamento", viewAndamento], grafici: ["Grafici", viewGrafici], menu: ["Menù", viewMenu], fatture: ["Fatture", viewFatture], altro: ["Altro", viewAltro] };
 let seq = 0;
 async function show() {
   const my = ++seq;
@@ -724,7 +844,7 @@ async function loadSync() {
   } catch { /* non bloccante */ }
 }
 
-const start = location.hash.slice(1);
+const start = location.hash.slice(1) === "costi" ? "fatture" : location.hash.slice(1);
 state.tab = VIEWS[start] ? start : "oggi";
 show();
 loadSync();

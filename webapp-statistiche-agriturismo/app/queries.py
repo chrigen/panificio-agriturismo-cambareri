@@ -415,3 +415,79 @@ def grafici(db, oggi):
         a["in_corso"] = a["anno"] == oggi.year
     return {"oggi": oggi.isoformat(), "primo_giorno": primo, "anni": sorted(anni.values(), key=lambda x: x["anno"]),
             "mesi": mesi}
+
+
+# ---------------------------------------------------------------- fatture emesse (serie /A, dal registro SdI)
+
+FE = r"""
+fe_all AS (
+  SELECT DISTINCT ON (upper(numdoc), extract(year FROM datadoc))
+         idagyo, upper(btrim(numdoc)) AS numdoc, datadoc, tipodocfe,
+         regexp_replace(btrim(COALESCE(nome, 'Senza nome')), '\s+', ' ', 'g') AS nome,
+         NULLIF(btrim(codicefiscale), '') AS piva,
+         totnetto::float8 AS netto_sdi, COALESCE(totdovuto, 0)::float8 AS totale,
+         stato, descstato, dataorastato
+  FROM easyfatt.tagyo
+  WHERE acq = 0 AND numdoc ~* '/A$' AND datadoc IS NOT NULL
+  ORDER BY upper(numdoc), extract(year FROM datadoc), (stato = 'SCARTATO'), dataorastato DESC NULLS LAST
+),
+fe AS (
+  SELECT *, COALESCE(piva, upper(nome)) AS cliente_key,
+         COALESCE(netto_sdi, round((totale / 1.10)::numeric, 2)::float8) AS imponibile,
+         netto_sdi IS NULL AS imponibile_stimato,
+         CASE WHEN tipodocfe IN ('TD04', 'TD08') THEN 'Nota di credito' ELSE 'Fattura' END AS tipo
+  FROM fe_all WHERE stato IS DISTINCT FROM 'SCARTATO'
+)"""
+
+
+def fatture(db, dal, al):
+    pdal, pal, _ = prev_range(dal, al)
+    tot_sql = with_(FE) + """
+    SELECT count(*) FILTER (WHERE tipo = 'Fattura') AS fatture, count(*) FILTER (WHERE tipo <> 'Fattura') AS note,
+           COALESCE(sum(totale), 0) AS totale, COALESCE(sum(imponibile), 0) AS imponibile,
+           count(DISTINCT cliente_key) AS clienti, bool_or(imponibile_stimato) AS stimato
+    FROM fe WHERE datadoc BETWEEN %(dal)s AND %(al)s"""
+    cur = db.one(tot_sql, {"dal": dal, "al": al})
+    prev = db.one(tot_sql, {"dal": pdal, "al": pal})
+    # grafico: ultimi 12 mesi fino alla fine del periodo, con l'anno prima
+    m_dal = al.replace(day=1)
+    for _ in range(11):
+        m_dal = (m_dal - dt.timedelta(days=1)).replace(day=1)
+    mesi = db.all(with_(FE) + """
+    , m AS (SELECT generate_series(%(dal)s::date, date_trunc('month', %(al)s::date), '1 month')::date AS mese)
+    SELECT m.mese,
+      (SELECT COALESCE(sum(totale), 0) FROM fe WHERE datadoc >= m.mese AND datadoc < m.mese + interval '1 month' AND datadoc <= %(al)s) AS totale,
+      (SELECT COALESCE(sum(totale), 0) FROM fe WHERE datadoc >= (m.mese - interval '1 year') AND datadoc < (m.mese - interval '1 year' + interval '1 month')
+            AND datadoc <= (%(al)s::date - interval '1 year')) AS prev_totale
+    FROM m ORDER BY 1""", {"dal": m_dal, "al": al})
+    clienti_sql = with_(FE) + """
+    , sel AS (SELECT * FROM fe WHERE datadoc BETWEEN %(dal)s AND %(al)s),
+    nomi AS (SELECT DISTINCT ON (cliente_key) cliente_key, nome FROM fe ORDER BY cliente_key, datadoc DESC)
+    SELECT s.cliente_key AS key, n.nome AS k, count(*) FILTER (WHERE tipo = 'Fattura') AS fatture,
+           sum(totale) AS totale, sum(imponibile) AS imponibile, max(datadoc) AS ultima, min(datadoc) AS prima,
+           max(piva) AS piva
+    FROM sel s JOIN nomi n USING (cliente_key) GROUP BY 1, 2 ORDER BY totale DESC"""
+    clienti = db.all(clienti_sql, {"dal": dal, "al": al})
+    pc = {r["key"]: r for r in db.all(clienti_sql, {"dal": pdal, "al": pal})}
+    for r in clienti:
+        r["prev_totale"] = pc.get(r["key"], {}).get("totale", 0)
+    persi = [r for k, r in pc.items() if k not in {c["key"] for c in clienti}]
+    persi.sort(key=lambda r: -r["totale"])
+    elenco = db.all(with_(FE) + """
+    SELECT idagyo, numdoc, datadoc, tipo, nome, cliente_key AS key, totale, imponibile, imponibile_stimato, stato
+    FROM fe WHERE datadoc BETWEEN %(dal)s AND %(al)s ORDER BY datadoc DESC, numdoc DESC LIMIT 400""", {"dal": dal, "al": al})
+    scartate = db.all(with_(FE) + """
+    SELECT numdoc, datadoc, nome, totale, descstato FROM fe_all
+    WHERE stato = 'SCARTATO' AND datadoc >= %(da)s ORDER BY datadoc DESC LIMIT 50""", {"da": al - dt.timedelta(days=365)})
+    return {"dal": dal, "al": al, "prev_dal": pdal, "prev_al": pal, "cur": cur, "prev": prev, "mesi": mesi,
+            "clienti": clienti, "persi": persi[:20], "elenco": elenco, "scartate": scartate}
+
+
+def fatture_cliente(db, key):
+    rows = db.all(with_(FE) + """
+    SELECT numdoc, datadoc, tipo, nome, piva, totale, imponibile, imponibile_stimato, stato
+    FROM fe WHERE cliente_key = %(k)s ORDER BY datadoc DESC, numdoc DESC""", {"k": key})
+    anni = db.all(with_(FE) + """
+    SELECT extract(year FROM datadoc)::int AS anno, count(*) AS fatture, sum(totale) AS totale
+    FROM fe WHERE cliente_key = %(k)s GROUP BY 1 ORDER BY 1""", {"k": key})
+    return {"fatture": rows, "anni": anni}

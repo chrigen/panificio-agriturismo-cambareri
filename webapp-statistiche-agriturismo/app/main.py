@@ -52,6 +52,9 @@ def _selftest():
         checks = [
             ("ultimo_giorno", lambda db: Q.ultimo_giorno_con_vendite(db, today)),
             ("grafici_anni", lambda db: Q.grafici(db, today)["anni"]),
+            ("fatture_anno", lambda db: {k: v for k, v in Q.fatture(db, dt.date(today.year, 1, 1), today).items() if k in ("cur", "prev")}),
+            ("fatture_clienti", lambda db: [(r["k"], r["fatture"], round(r["totale"])) for r in Q.fatture(db, dt.date(today.year, 1, 1), today)["clienti"][:12]]),
+            ("fatture_scartate", lambda db: len(Q.fatture(db, dt.date(today.year, 1, 1), today)["scartate"])),
             ("kpi_nov", lambda db: Q.kpi_with_prev(db, *nov)),
             ("serie_nov", lambda db: [(p["b"], round(p["incasso"]), p["coperti"]) for p in Q.series(db, *nov)["points"]][:31]),
             ("settimana_anno", lambda db: Q.weekdays(db, dt.date(2026, 1, 1), today)),
@@ -339,6 +342,18 @@ def api_conto(iddoc: int):
     if not r:
         raise HTTPException(404, "conto non trovato")
     return js(r)
+
+
+@app.get("/api/fatture")
+def api_fatture(dal: str = None, al: str = None):
+    d, a = _range(dal, al)
+    return js(cached(f"fatture:{d}:{a}", lambda: run(Q.fatture, d, a)))
+
+
+@app.get("/api/fatture/cliente")
+def api_fatture_cliente(key: str):
+    key = key.strip()[:200]
+    return js(cached(f"fattcli:{key}", lambda: run(Q.fatture_cliente, key)))
 
 
 @app.get("/api/grafici")
