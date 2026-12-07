@@ -55,6 +55,7 @@ def _selftest():
             ("fatture_anno", lambda db: {k: v for k, v in Q.fatture(db, dt.date(today.year, 1, 1), today).items() if k in ("cur", "prev")}),
             ("fatture_clienti", lambda db: [(r["k"], r["fatture"], round(r["totale"])) for r in Q.fatture(db, dt.date(today.year, 1, 1), today)["clienti"][:12]]),
             ("fornitori_storico", lambda db: [(f["k"], f["idanagr"], (lambda h: (len(h["registrate"]), len(h["sdi"]), [(a["anno"], round(a["sdi"]), round(a["registrate"])) for a in h["anni"]]))(Q.fornitore(db, f["idanagr"], f["k"]))) for f in Q.costi(db, dt.date(today.year, 1, 1), today)["fornitori"][:4]]),
+            ("ricevute_anno", lambda db: (lambda r: {"cur": r["cur"], "top": [(f["k"], f["fatture"], round(f["totale"]), f["senza_imponibile"]) for f in r["fornitori"][:8]]})(Q.ricevute(db, dt.date(today.year, 1, 1), today))),
             ("fatture_scartate", lambda db: len(Q.fatture(db, dt.date(today.year, 1, 1), today)["scartate"])),
             ("kpi_nov", lambda db: Q.kpi_with_prev(db, *nov)),
             ("serie_nov", lambda db: [(p["b"], round(p["incasso"]), p["coperti"]) for p in Q.series(db, *nov)["points"]][:31]),
@@ -282,7 +283,11 @@ def _range(dal, al):
 
 @app.get("/api/meta")
 def api_meta():
-    return js(cached("meta", lambda: run(Q.meta)))
+    def build(db):
+        r = dict(Q.meta(db))
+        r["primo_anno"] = Q.primo_anno(db)
+        return r
+    return js(cached("meta", lambda: run(build)))
 
 
 @app.get("/api/oggi")
@@ -363,6 +368,18 @@ def api_fornitore(id: int = None, nome: str = None):
         raise HTTPException(400, "fornitore mancante")
     nome = (nome or "").strip()[:200] or None
     return js(cached(f"forn:{id}:{nome}", lambda: run(Q.fornitore, id, nome)))
+
+
+@app.get("/api/ricevute")
+def api_ricevute(dal: str = None, al: str = None):
+    d, a = _range(dal, al)
+    return js(cached(f"ricevute:{d}:{a}", lambda: run(Q.ricevute, d, a)))
+
+
+@app.get("/api/ricevute/fornitore")
+def api_ricevute_fornitore(key: str):
+    key = key.strip()[:200]
+    return js(cached(f"ricforn:{key}", lambda: run(Q.ricevute_fornitore, key)))
 
 
 @app.get("/api/grafici")

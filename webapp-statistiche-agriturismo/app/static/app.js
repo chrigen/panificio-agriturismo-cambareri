@@ -78,10 +78,22 @@ const state = {
   menuCat: null,
   menuSort: "incasso",
   fattSub: store.get("fattSub", "emesse"),
+  fattPreset: store.get("fattPreset", "y" + new Date().getFullYear()),
+  fattCustom: store.get("fattCustom", null),
+  primoAnno: store.get("primoAnno", 2019),
   clientSort: "totale",
   clientAll: false,
 };
+function yearRange(y) {
+  const t = new Date();
+  return [`${y}-01-01`, y === t.getFullYear() ? iso(t) : `${y}-12-31`];
+}
 function period() {
+  if (state.tab === "fatture") {
+    if (state.fattPreset === "custom" && state.fattCustom) return state.fattCustom;
+    const y = +String(state.fattPreset).slice(1) || new Date().getFullYear();
+    return yearRange(y);
+  }
   if (state.preset === "custom" && state.custom) return state.custom;
   const r = presetRange(state.preset === "custom" ? "30g" : state.preset);
   return [iso(r[0]), iso(r[1])];
@@ -102,6 +114,7 @@ function renderPeriodBar() {
     $("#dpick").onchange = (e) => { if (e.target.value) { state.giorno = e.target.value; show(); } };
     return;
   }
+  if (state.tab === "fatture") { renderYearBar(bar); return; }
   const [dal, al] = period();
   bar.innerHTML = `<div class="chips">${PRESETS.map(([k, l]) => `<button class="chip ${state.preset === k ? "on" : ""}" data-p="${k}">${l}</button>`).join("")}</div>
     <div class="custom ${state.preset === "custom" ? "on" : ""}"><input type="date" id="cdal" value="${dal}"><input type="date" id="cal" value="${al}"><button id="cok">Vai</button></div>
@@ -117,6 +130,31 @@ function renderPeriodBar() {
     if (!a || !b) return;
     state.custom = a <= b ? [a, b] : [b, a]; store.set("custom", state.custom); show();
   };
+}
+function renderYearBar(bar) {
+  const cy = new Date().getFullYear();
+  const years = [];
+  for (let y = cy; y >= Math.min(cy, state.primoAnno || cy); y--) years.push(y);
+  const [dal, al] = period();
+  bar.innerHTML = `<div class="chips">${years.map((y) => `<button class="chip ${state.fattPreset === "y" + y ? "on" : ""}" data-y="y${y}">${y === cy ? `${y} · in corso` : y}</button>`).join("")}
+      <button class="chip ${state.fattPreset === "custom" ? "on" : ""}" data-y="custom">Scegli…</button></div>
+    <div class="custom ${state.fattPreset === "custom" ? "on" : ""}"><input type="date" id="cdal" value="${dal}"><input type="date" id="cal" value="${al}"><button id="cok">Vai</button></div>
+    <div class="range-label"><b>${esc(fmtRange(dal, al))}</b></div>`;
+  bar.querySelectorAll(".chip").forEach((b) => (b.onclick = () => {
+    state.fattPreset = b.dataset.y; store.set("fattPreset", state.fattPreset);
+    if (state.fattPreset === "custom") { if (!state.fattCustom) state.fattCustom = yearRange(cy); renderYearBar(bar); return; }
+    show();
+  }));
+  const ok = $("#cok");
+  if (ok) ok.onclick = () => {
+    const x = $("#cdal").value, y = $("#cal").value;
+    if (!x || !y) return;
+    state.fattCustom = x <= y ? [x, y] : [y, x]; store.set("fattCustom", state.fattCustom); show();
+  };
+}
+function periodLabel() {
+  if (state.tab === "fatture" && state.fattPreset !== "custom") return "nel " + String(state.fattPreset).slice(1);
+  return "nel periodo scelto";
 }
 function moveDay(n) {
   const base = state.giorno ? parse(state.giorno) : new Date();
@@ -517,91 +555,162 @@ async function viewCosti(v, alive, inFatture = false) {
 
 // ------------------------------------------------------------ pagina: Fatture (emesse /A e fornitori)
 async function viewFatture(v, alive) {
-  if (state.fattSub === "fornitori") return viewCosti(v, alive, true);
+  if (state.fattSub === "fornitori") return viewRicevute(v, alive);
   const [dal, al] = period();
   const d = await api("fatture", { dal, al });
   if (!alive()) return;
   destroyCharts(); serieChart = null;
-  const c = d.cur, p = d.prev;
-  const media = c.fatture ? c.totale / c.fatture : null, pmedia = p.fatture ? p.totale / p.fatture : null;
+  const c = d.cur;
   v.innerHTML = `
   ${fattSubnav()}
   <div class="card hero">
-    <div class="label">Fatturato emesso (serie /A), IVA inclusa</div>
+    <div class="label">Fatturato emesso (serie /A) ${esc(periodLabel())}, IVA inclusa</div>
     <div class="big">${E(c.totale)} <small class="imp">${E(c.imponibile)} imp.${c.stimato ? "*" : ""}</small></div>
-    <div class="deltas"><span>${delta(c.totale, p.totale, { money: true })} vs anno prima</span></div>
-  </div>
-  <div class="tiles">
-    ${tile("Fatture", N(c.fatture), delta(c.fatture, p.fatture))}
-    ${tile("Clienti", N(c.clienti), `${N(p.clienti)} l'anno prima`)}
-    ${tile("Fattura media", E(media), delta(media, pmedia, { label: "IVA inclusa" }))}
-    ${tile("Note di credito", N(c.note), c.note ? "nel periodo" : "nessuna")}
   </div>
 
-  ${sec("Fatturato per mese", "ultimi 12 mesi, IVA inclusa")}
-  <div class="card"><div class="chart-box"><canvas id="cFattMesi"></canvas></div>
-    <div class="legend"><span><i class="box" style="background:var(--series-1)"></i>fatturato</span><span><i class="box" style="background:var(--prev)"></i>stesso mese anno prima</span></div></div>
-
-  ${sec("Clienti e ditte", `${N(d.clienti.length)} nel periodo`)}
-  <div class="toolbar">
-    <input class="search" id="cq" type="search" placeholder="Cerca una ditta…" autocomplete="off">
-    <div class="seg" id="csort">${[["totale", "Fatturato"], ["fatture", "N. fatture"], ["crescita", "Crescita"]].map(([k, l]) => `<button data-s="${k}" class="${state.clientSort === k ? "on" : ""}">${l}</button>`).join("")}</div>
-  </div>
-  <div class="card pad0" id="clist"></div>
-  <p class="note">Le ditte sono raggruppate per partita IVA (o codice fiscale), quindi lo stesso cliente scritto in modi diversi conta una volta sola. Tocca una ditta per vedere tutte le sue fatture, anno per anno.</p>
-
-  ${d.persi.length ? `${sec("Clienti dell'anno prima, non ancora tornati", `${d.persi.length}`)}
-  <div class="card pad0"><div class="list">${d.persi.map((r) => `<div class="li click client-row" data-key="${esc(r.key)}"><div class="t">${esc(r.k)}</div><div class="s">${N(r.fatture)} fatture · ultima ${esc(fmtDay(r.ultima, { weekday: false, year: true }))}</div><div class="v">${E(r.totale)}<small>${E(r.imponibile)} imp. · anno prima</small></div></div>`).join("")}</div></div>` : ""}
-
-  ${sec("Fatture del periodo", `${N(d.elenco.length)}`)}
+  ${sec("Fatture inviate", `${N(d.elenco.length)}`)}
+  <input class="search" id="fq" type="search" placeholder="Cerca per ditta o numero…" autocomplete="off">
   <div class="card pad0" id="flist"></div>
+
+  ${sec("Fatturato per azienda", `${N(d.clienti.length)} aziende`)}
+  <input class="search" id="cq" type="search" placeholder="Cerca una ditta…" autocomplete="off">
+  <div class="card pad0" id="clist"></div>
+  <p class="note">Le aziende sono raggruppate per partita IVA (o codice fiscale): la stessa ditta scritta in modi diversi conta una volta sola. Tocca un'azienda per il report delle sue fatture.</p>
+
+  ${sec("Fatturato per mese", "IVA inclusa")}
+  <div class="card"><div class="chart-box"><canvas id="cFattMesi"></canvas></div></div>
 
   ${d.scartate.length ? `${sec("Scartate dallo SdI, da reinviare", `${d.scartate.length}`)}
   <div class="card pad0"><div class="list">${d.scartate.map((r) => `<div class="li"><div class="t">${esc(r.numdoc)} · ${esc(r.nome || "")}</div><div class="s">${esc(fmtDay(r.datadoc, { weekday: false, year: true }))} · ${esc(r.descstato || "scartata")}</div><div class="v">${E2(r.totale)}</div></div>`).join("")}</div></div>
-  <p class="note">Fatture dell'ultimo anno che nel registro risultano solo scartate (per quel numero e quel cliente). Attenzione a quelle scartate per "fattura duplicata": il numero era già stato usato per un altro cliente, quindi vanno riemesse con un numero nuovo. Se lo avete già fatto, ignoratele.</p>` : ""}
+  <p class="note">Fatture dell'ultimo anno che nel registro risultano solo scartate (per quel numero e quel cliente). Quelle scartate per "fattura duplicata" vanno riemesse con un numero nuovo. Se lo avete già fatto, ignoratele.</p>` : ""}
   ${c.stimato ? `<p class="note">* Per le fatture più vecchie il registro SdI non riporta l'imponibile: lo stimo togliendo l'IVA al 10%.</p>` : ""}
   <p class="note">Fonte: registro delle fatture elettroniche inviate allo SdI (serie /A). Per ogni numero conta l'ultimo invio valido; le scartate non sono sommate.</p>`;
 
-  const renderClients = () => {
-    const q = ($("#cq").value || "").trim().toLowerCase();
-    const sorters = { totale: (a, b) => b.totale - a.totale, fatture: (a, b) => b.fatture - a.fatture, crescita: (a, b) => (b.totale - b.prev_totale) - (a.totale - a.prev_totale) };
-    const rows = d.clienti.filter((r) => !q || r.k.toLowerCase().includes(q) || (r.piva || "").includes(q)).sort(sorters[state.clientSort]);
-    const tot = d.clienti.reduce((s, r) => s + r.totale, 0) || 1;
-    const max = Math.max(1, ...rows.map((r) => r.totale));
-    $("#clist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, state.clientAll ? 1000 : 25).map((r, i) => `
-      <div class="li click client-row" data-key="${esc(r.key)}">
-        <div class="t"><span class="rank">${i + 1}</span>${esc(r.k)}</div>
-        <div class="s">${N(r.fatture)} ${r.fatture === 1 ? "fattura" : "fatture"} · ${pct0.format(r.totale / tot)} del totale · ${r.prev_totale ? delta(r.totale, r.prev_totale, { label: "vs anno prima" }) : "nuovo cliente"}</div>
-        <div class="v">${E(r.totale)}<small>${E(r.imponibile)} imp. · ultima ${esc(fmtDay(r.ultima, { weekday: false }))}</small></div>
-        <div style="grid-column:1/-1;height:4px;background:var(--heat-0);border-radius:2px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${(r.totale / max * 100).toFixed(1)}%;background:var(--series-1)"></div></div>
-      </div>`).join("")}</div>${rows.length > 25 && !state.clientAll ? `<button class="more" id="cmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessuna ditta trovata</div>`;
-    const m = $("#cmore");
-    if (m) m.onclick = () => { state.clientAll = true; renderClients(); };
-  };
   const renderInvoices = (limit) => {
-    $("#flist").innerHTML = d.elenco.length ? `<div class="list">${d.elenco.slice(0, limit).map((r) => `<div class="li click client-row" data-key="${esc(r.key)}">
-      <div class="t">${esc(r.nome)}${r.tipo !== "Fattura" ? '<span class="tag warn">nota di credito</span>' : ""}</div>
+    const q = ($("#fq").value || "").trim().toLowerCase();
+    const rows = d.elenco.filter((r) => !q || r.nome.toLowerCase().includes(q) || r.numdoc.toLowerCase().includes(q));
+    $("#flist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, limit).map((r) => `<div class="li click client-row" data-key="${esc(r.key)}">
+      <div class="t">${esc(r.nome)}${r.tipo !== "Fattura" ? '<span class="tag">nota di credito</span>' : ""}</div>
       <div class="s">n. ${esc(r.numdoc)} · ${esc(fmtDay(r.datadoc, { year: true }))}</div>
-      <div class="v">${E2(r.totale)}<small>${E2(r.imponibile)} imp.${r.imponibile_stimato ? "*" : ""}</small></div></div>`).join("")}</div>${d.elenco.length > limit ? `<button class="more" id="fmore">Mostra tutte (${d.elenco.length})</button>` : ""}` : `<div class="empty">Nessuna fattura nel periodo</div>`;
+      <div class="v">${E2(r.totale)}<small>${E2(r.imponibile)} imp.${r.imponibile_stimato ? "*" : ""}</small></div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="fmore">Mostra tutte (${rows.length})</button>` : ""}` : `<div class="empty">Nessuna fattura</div>`;
     const m = $("#fmore");
-    if (m) m.onclick = () => renderInvoices(1000);
+    if (m) m.onclick = () => renderInvoices(5000);
   };
-  renderClients(); renderInvoices(15);
-  $("#cq").oninput = () => renderClients();
-  v.querySelectorAll("#csort button").forEach((b) => (b.onclick = () => { state.clientSort = b.dataset.s; v.querySelectorAll("#csort button").forEach((x) => x.classList.toggle("on", x === b)); renderClients(); }));
+  const renderClients = (limit) => {
+    const q = ($("#cq").value || "").trim().toLowerCase();
+    const rows = d.clienti.filter((r) => !q || r.k.toLowerCase().includes(q) || (r.piva || "").includes(q));
+    const max = Math.max(1, ...rows.map((r) => r.totale));
+    $("#clist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, limit).map((r) => `
+      <div class="li click client-row" data-key="${esc(r.key)}">
+        <div class="t">${esc(r.k)}</div>
+        <div class="s">${r.piva ? `P.IVA ${esc(r.piva)} · ` : ""}ultima ${esc(fmtDay(r.ultima, { weekday: false, year: true }))}</div>
+        <div class="v">${E(r.totale)}<small>${E(r.imponibile)} imp.</small></div>
+        <div style="grid-column:1/-1;height:4px;background:var(--heat-0);border-radius:2px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${(r.totale / max * 100).toFixed(1)}%;background:var(--series-1)"></div></div>
+      </div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="cmore">Mostra tutte (${rows.length})</button>` : ""}` : `<div class="empty">Nessuna azienda</div>`;
+    const m = $("#cmore");
+    if (m) m.onclick = () => renderClients(5000);
+  };
+  renderInvoices(20); renderClients(20);
+  $("#fq").oninput = () => renderInvoices(20);
+  $("#cq").oninput = () => renderClients(20);
   bindFattSubnav(v);
+  monthChart("cFattMesi", d.mesi, "totale", "Fatturato");
+}
 
-  chart($("#cFattMesi"), {
+async function viewRicevute(v, alive) {
+  const [dal, al] = period();
+  const d = await api("ricevute", { dal, al });
+  if (!alive()) return;
+  destroyCharts(); serieChart = null;
+  const c = d.cur;
+  const impNote = c.senza_imponibile ? "*" : "";
+  v.innerHTML = `
+  ${fattSubnav()}
+  <div class="card hero">
+    <div class="label">Fatture ricevute dai fornitori ${esc(periodLabel())}, IVA inclusa</div>
+    <div class="big">${E(c.totale)} <small class="imp">${E(c.imponibile)} imp.${impNote}</small></div>
+  </div>
+
+  ${sec("Fatture ricevute", `${N(d.elenco.length)}`)}
+  <input class="search" id="rq" type="search" placeholder="Cerca per fornitore o numero…" autocomplete="off">
+  <div class="card pad0" id="rlist"></div>
+
+  ${sec("Spesa per fornitore", `${N(d.fornitori.length)} fornitori`)}
+  <input class="search" id="pq" type="search" placeholder="Cerca un fornitore…" autocomplete="off">
+  <div class="card pad0" id="plist2"></div>
+  <p class="note">Fornitori raggruppati per partita IVA. Tocca un fornitore per il report delle sue fatture.</p>
+
+  ${sec("Fatture ricevute per mese", "IVA inclusa")}
+  <div class="card"><div class="chart-box"><canvas id="cRicMesi"></canvas></div></div>
+  ${impNote ? `<p class="note">* Il registro SdI riporta l'imponibile solo da fine 2025; per le fatture precedenti lo prendo dalla registrazione in Easyfatt quando c'è. ${N(c.senza_imponibile)} fatture del periodo non hanno l'imponibile, quindi la cifra "imp." è parziale.</p>` : ""}
+  <p class="note">Fonte: registro delle fatture elettroniche ricevute dallo SdI, tutte, anche quelle non registrate in Easyfatt.</p>`;
+
+  const renderList = (limit) => {
+    const q = ($("#rq").value || "").trim().toLowerCase();
+    const rows = d.elenco.filter((r) => !q || r.nome.toLowerCase().includes(q) || r.numdoc.toLowerCase().includes(q));
+    $("#rlist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, limit).map((r) => `<div class="li click forn-ric" data-key="${esc(r.key)}">
+      <div class="t">${esc(r.nome)}${r.tipo !== "Fattura" ? '<span class="tag">nota di credito</span>' : ""}</div>
+      <div class="s">n. ${esc(r.numdoc)} · ${esc(fmtDay(r.datadoc, { year: true }))}</div>
+      <div class="v">${E2(r.totale)}<small>${r.imponibile != null ? `${E2(r.imponibile)} imp.` : "imp. n.d."}</small></div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="rmore">Mostra tutte (${rows.length})</button>` : ""}` : `<div class="empty">Nessuna fattura</div>`;
+    const m = $("#rmore");
+    if (m) m.onclick = () => renderList(5000);
+  };
+  const renderForn = (limit) => {
+    const q = ($("#pq").value || "").trim().toLowerCase();
+    const rows = d.fornitori.filter((r) => !q || r.k.toLowerCase().includes(q) || (r.piva || "").includes(q));
+    const max = Math.max(1, ...rows.map((r) => r.totale));
+    $("#plist2").innerHTML = rows.length ? `<div class="list">${rows.slice(0, limit).map((r) => `
+      <div class="li click forn-ric" data-key="${esc(r.key)}">
+        <div class="t">${esc(r.k)}</div>
+        <div class="s">${r.piva ? `P.IVA ${esc(r.piva)} · ` : ""}ultima ${esc(fmtDay(r.ultima, { weekday: false, year: true }))}</div>
+        <div class="v">${E(r.totale)}<small>${E(r.imponibile)} imp.${r.senza_imponibile ? "*" : ""}</small></div>
+        <div style="grid-column:1/-1;height:4px;background:var(--heat-0);border-radius:2px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${(r.totale / max * 100).toFixed(1)}%;background:var(--series-2)"></div></div>
+      </div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="pmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessun fornitore</div>`;
+    const m = $("#pmore");
+    if (m) m.onclick = () => renderForn(5000);
+  };
+  renderList(20); renderForn(20);
+  $("#rq").oninput = () => renderList(20);
+  $("#pq").oninput = () => renderForn(20);
+  bindFattSubnav(v);
+  monthChart("cRicMesi", d.mesi, "totale", "Fatture ricevute", css("--series-2"));
+}
+
+function monthChart(id, mesi, field, label, color) {
+  chart($("#" + id), {
     type: "bar",
-    data: { labels: d.mesi.map((r) => { const x = parse(r.mese); return `${MESI[x.getMonth()]} ${String(x.getFullYear()).slice(2)}`; }), datasets: [
-      { label: "Fatturato", data: d.mesi.map((r) => r.totale), backgroundColor: css("--series-1"), borderRadius: 4, maxBarThickness: 20 },
-      { label: "Anno prima", data: d.mesi.map((r) => r.prev_totale), backgroundColor: css("--prev"), borderRadius: 4, maxBarThickness: 20 },
+    data: { labels: mesi.map((r) => { const x = parse(r.mese); return `${MESI[x.getMonth()]} ${String(x.getFullYear()).slice(2)}`; }), datasets: [
+      { label, data: mesi.map((r) => r[field]), backgroundColor: color || css("--series-1"), borderRadius: 4, maxBarThickness: 26 },
     ] },
-    options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false }, datasets: { bar: { categoryPercentage: .72, barPercentage: .9 } },
-      scales: { y: { ...gridY, beginAtZero: true, ticks: { ...gridY.ticks, callback: moneyTick } }, x: noGridX },
-      plugins: { tooltip: { callbacks: { label: (x) => ` ${x.dataset.label}: ${E(x.raw)}` } } } },
+    options: { maintainAspectRatio: false, scales: { y: { ...gridY, beginAtZero: true, ticks: { ...gridY.ticks, callback: moneyTick } }, x: noGridX },
+      plugins: { tooltip: { callbacks: { label: (x) => ` ${label}: ${E(x.raw)}` } } } },
   });
 }
+
+document.addEventListener("click", (e) => {
+  const row = e.target.closest(".forn-ric[data-key]");
+  if (row) openFornitoreRic(row.dataset.key);
+});
+async function openFornitoreRic(key) {
+  openSheet(`<div class="empty">Carico le fatture…</div>`);
+  try {
+    const d = await api("ricevute/fornitore", { key });
+    const f = d.fatture;
+    if (!f.length) { openSheet(`<div class="empty">Nessuna fattura</div>`); return; }
+    const tot = f.reduce((s, r) => s + r.totale, 0);
+    const impTot = f.reduce((s, r) => s + (r.imponibile || 0), 0);
+    const max = Math.max(1, ...d.anni.map((a) => a.totale));
+    openSheet(`<h3>${esc(f[0].nome)}</h3>
+      <div class="meta">${f[0].piva ? `P.IVA ${esc(f[0].piva)}` : ""}${d.citta ? ` · ${esc(d.citta)}` : ""}<br>${N(f.length)} fatture dal ${esc(fmtDay(f[f.length - 1].datadoc, { weekday: false, year: true }))} · in tutto <b>${E(tot)}</b></div>
+      <div class="minibars">${d.anni.map((a) => `<div style="height:${Math.max(2, a.totale / max * 100)}%;background:var(--series-2)"><b>${moneyTick(a.totale)}</b><span>${a.anno}</span></div>`).join("")}</div>
+      <div style="height:22px"></div>
+      <table>${f.map((r) => `<tr><td>n. ${esc(r.numdoc)}<br><small style="color:var(--text-3)">${esc(fmtDay(r.datadoc, { year: true }))}${r.tipo !== "Fattura" ? " · nota di credito" : ""}</small></td><td class="n">${E2(r.totale)}<br><small style="color:var(--text-3)">${r.imponibile != null ? `${E2(r.imponibile)} imp.` : "imp. n.d."}</small></td></tr>`).join("")}
+      <tr class="tot"><td>Totale IVA inclusa</td><td class="n">${E2(tot)}<br><small style="color:var(--text-3);font-weight:500">${E2(impTot)} imp.${f.some((r) => r.imponibile == null) ? "*" : ""}</small></td></tr></table>`);
+  } catch (err) {
+    openSheet(`<div class="err">${esc(err.message)}</div>`);
+  }
+}
+
 const fattSubnav = () => `<div class="subnav"><div class="seg" id="fsub"><button data-f="emesse" class="${state.fattSub !== "fornitori" ? "on" : ""}">Emesse ai clienti</button><button data-f="fornitori" class="${state.fattSub === "fornitori" ? "on" : ""}">Fornitori</button></div></div>`;
 function bindFattSubnav(v) {
   v.querySelectorAll("#fsub button").forEach((b) => (b.onclick = () => { state.fattSub = b.dataset.f; store.set("fattSub", state.fattSub); show(); }));
@@ -872,6 +981,7 @@ window.addEventListener("hashchange", () => { const h = location.hash.slice(1); 
 async function loadSync() {
   try {
     const m = await api("meta");
+    if (m.primo_anno && m.primo_anno !== state.primoAnno) { state.primoAnno = m.primo_anno; store.set("primoAnno", m.primo_anno); if (state.tab === "fatture") renderPeriodBar(); }
     if (m.ultimo_sync) {
       const d = new Date(m.ultimo_sync);
       const mins = Math.round((Date.now() - d) / 60000);

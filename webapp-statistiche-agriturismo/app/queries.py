@@ -459,10 +459,8 @@ def fatture(db, dal, al):
     FROM fe WHERE datadoc BETWEEN %(dal)s AND %(al)s"""
     cur = db.one(tot_sql, {"dal": dal, "al": al})
     prev = db.one(tot_sql, {"dal": pdal, "al": pal})
-    # grafico: ultimi 12 mesi fino alla fine del periodo, con l'anno prima
-    m_dal = al.replace(day=1)
-    for _ in range(11):
-        m_dal = (m_dal - dt.timedelta(days=1)).replace(day=1)
+    # grafico: i mesi del periodo scelto
+    m_dal = dal.replace(day=1)
     mesi = db.all(with_(FE) + """
     , m AS (SELECT generate_series(%(dal)s::date, date_trunc('month', %(al)s::date), '1 month')::date AS mese)
     SELECT m.mese,
@@ -536,3 +534,68 @@ def fornitore(db, idanagr, nome=None):
         a["registrate"] += r["tot"] or 0
     return {"anag": anag, "nome": (anag or {}).get("nome") or nome, "registrate": registrate, "sdi": sdi,
             "anni": sorted(anni.values(), key=lambda x: x["anno"])}
+
+
+
+# ---------------------------------------------------------------- fatture ricevute dai fornitori (registro SdI)
+
+FR = r"""
+fr AS (
+  SELECT DISTINCT ON (upper(btrim(a.numdoc)), a.datadoc, btrim(a.codicefiscale))
+         a.idagyo, upper(btrim(a.numdoc)) AS numdoc, a.datadoc, a.tipodocfe,
+         regexp_replace(btrim(COALESCE(a.nome, 'Senza nome')), '\s+', ' ', 'g') AS nome,
+         NULLIF(btrim(a.codicefiscale), '') AS piva,
+         COALESCE(a.totdovuto, 0)::float8 AS totale,
+         COALESCE(a.totnetto, u.totnetto)::float8 AS imponibile,
+         CASE WHEN a.tipodocfe IN ('TD04', 'TD08') THEN 'Nota di credito' ELSE 'Fattura' END AS tipo
+  FROM easyfatt.tagyo a
+  LEFT JOIN easyfatt.tdoctestate u
+         ON u.tipodoc IN ('U', 'V') AND upper(btrim(u.numdoc)) = upper(btrim(a.numdoc)) AND u.datadoc = a.datadoc
+  WHERE a.acq = 1 AND a.datadoc IS NOT NULL
+  ORDER BY upper(btrim(a.numdoc)), a.datadoc, btrim(a.codicefiscale), a.dataorastato DESC NULLS LAST
+),
+frk AS (SELECT *, COALESCE(piva, upper(nome)) AS forn_key FROM fr)"""
+
+
+def ricevute(db, dal, al):
+    p = {"dal": dal, "al": al}
+    cur = db.one(with_(FR) + """
+    SELECT count(*) AS fatture, COALESCE(sum(totale), 0) AS totale,
+           COALESCE(sum(imponibile), 0) AS imponibile, count(*) FILTER (WHERE imponibile IS NULL) AS senza_imponibile,
+           count(DISTINCT forn_key) AS fornitori
+    FROM frk WHERE datadoc BETWEEN %(dal)s AND %(al)s""", p)
+    mesi = db.all(with_(FR) + """
+    , m AS (SELECT generate_series(date_trunc('month', %(dal)s::date), date_trunc('month', %(al)s::date), '1 month')::date AS mese)
+    SELECT m.mese, (SELECT COALESCE(sum(totale), 0) FROM frk WHERE datadoc >= m.mese AND datadoc < m.mese + interval '1 month'
+                    AND datadoc BETWEEN %(dal)s AND %(al)s) AS totale
+    FROM m ORDER BY 1""", p)
+    fornitori = db.all(with_(FR) + """
+    , sel AS (SELECT * FROM frk WHERE datadoc BETWEEN %(dal)s AND %(al)s),
+    nomi AS (SELECT DISTINCT ON (forn_key) forn_key, nome FROM frk ORDER BY forn_key, datadoc DESC)
+    SELECT s.forn_key AS key, n.nome AS k, max(s.piva) AS piva, count(*) AS fatture, sum(totale) AS totale,
+           sum(imponibile) AS imponibile, count(*) FILTER (WHERE imponibile IS NULL) AS senza_imponibile, max(datadoc) AS ultima
+    FROM sel s JOIN nomi n USING (forn_key) GROUP BY 1, 2 ORDER BY totale DESC""", p)
+    elenco = db.all(with_(FR) + """
+    SELECT numdoc, datadoc, tipo, nome, forn_key AS key, totale, imponibile FROM frk
+    WHERE datadoc BETWEEN %(dal)s AND %(al)s ORDER BY datadoc DESC, numdoc DESC LIMIT 1000""", p)
+    return {"dal": dal, "al": al, "cur": cur, "mesi": mesi, "fornitori": fornitori, "elenco": elenco}
+
+
+def ricevute_fornitore(db, key):
+    rows = db.all(with_(FR) + """
+    SELECT numdoc, datadoc, tipo, nome, piva, totale, imponibile FROM frk WHERE forn_key = %(k)s
+    ORDER BY datadoc DESC, numdoc DESC""", {"k": key})
+    anni = db.all(with_(FR) + """
+    SELECT extract(year FROM datadoc)::int AS anno, count(*) AS fatture, sum(totale) AS totale
+    FROM frk WHERE forn_key = %(k)s GROUP BY 1 ORDER BY 1""", {"k": key})
+    citta = None
+    if rows and rows[0]["piva"]:
+        r = db.one("SELECT btrim(citta) AS citta FROM easyfatt.tanagrafica WHERE btrim(partitaiva) = %(p)s OR btrim(codicefiscale) = %(p)s LIMIT 1",
+                   {"p": rows[0]["piva"]})
+        citta = r and r["citta"]
+    return {"fatture": rows, "anni": anni, "citta": citta}
+
+
+def primo_anno(db):
+    r = db.one("SELECT LEAST((SELECT min(datadoc) FROM easyfatt.tagyo), (SELECT min(data) FROM easyfatt.tdoctestate)) AS d", {})
+    return r["d"].year if r and r["d"] else None
