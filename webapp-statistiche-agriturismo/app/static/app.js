@@ -47,7 +47,7 @@ async function api(path, params = {}) {
   const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== "")).toString();
   const r = await fetch(`/api/${path}${qs ? "?" + qs : ""}`, { credentials: "same-origin" });
   if (r.status === 401) { location.href = "/login"; throw new Error("login"); }
-  if (!r.ok) throw new Error(`Errore ${r.status}`);
+  if (!r.ok) { let j = {}; try { j = await r.json(); } catch { /* vuota */ } throw new Error(j.error || j.detail || `Errore ${r.status}`); }
   return r.json();
 }
 
@@ -121,7 +121,7 @@ function period() {
 
 function renderPeriodBar() {
   const bar = $("#periodbar");
-  if (state.tab === "grafici") { bar.innerHTML = ""; return; }
+  if (state.tab === "grafici" || state.tab === "notifiche" || (state.tab === "altro" && !hasSec("altro"))) { bar.innerHTML = ""; return; }
   if (state.tab === "oggi") {
     bar.innerHTML = `<div class="date-nav">
       <button id="dprev" aria-label="Giorno prima">‹</button>
@@ -761,12 +761,15 @@ async function openFornitoreRic(key) {
     const tot = f.reduce((s, r) => s + r.totale, 0);
     const impTot = f.reduce((s, r) => s + (r.imponibile || 0), 0);
     const max = Math.max(1, ...d.anni.map((a) => a.totale));
+    const follow = await followToggleHtml(key);
     openSheet(`<h3>${esc(f[0].nome)}</h3>
       <div class="meta">${f[0].piva ? `P.IVA ${esc(f[0].piva)}` : ""}${d.citta ? ` · ${esc(d.citta)}` : ""}<br>${N(f.length)} fatture dal ${esc(fmtDay(f[f.length - 1].datadoc, { weekday: false, year: true }))} · in tutto <b>${E(tot)}</b></div>
+      ${follow}
       <div class="minibars">${d.anni.map((a) => `<div style="height:${Math.max(2, a.totale / max * 100)}%;background:var(--series-2)"><b>${moneyTick(a.totale)}</b><span>${a.anno}</span></div>`).join("")}</div>
       <div style="height:22px"></div>
       <table>${f.map((r) => `<tr><td>n. ${esc(r.numdoc)}<br><small style="color:var(--text-3)">${esc(fmtDay(r.datadoc, { year: true }))}${r.tipo !== "Fattura" ? " · nota di credito" : ""}</small></td><td class="n">${E2(r.totale)}<br><small style="color:var(--text-3)">${r.imponibile != null ? `${E2(r.imponibile)} imp.` : "imp. n.d."}</small></td></tr>`).join("")}
       <tr class="tot"><td>Totale IVA inclusa</td><td class="n">${E2(tot)}<br><small style="color:var(--text-3);font-weight:500">${E2(impTot)} imp.${f.some((r) => r.imponibile == null) ? "*" : ""}</small></td></tr></table>`);
+    bindFollow(key);
   } catch (err) {
     openSheet(`<div class="err">${esc(err.message)}</div>`);
   }
@@ -1009,6 +1012,14 @@ async function viewGrafici(v, alive) {
 
 // ------------------------------------------------------------ pagina: Altro
 async function viewAltro(v, alive) {
+  await loadPushSub();
+  if (!hasSec("altro")) {
+    if (!alive()) return;
+    destroyCharts(); serieChart = null;
+    v.innerHTML = `${settingsMenu()}${versionLine()}`;
+    bindSettings(v);
+    return;
+  }
   const [dal, al] = period();
   const d = await api("altro", { dal, al });
   if (!alive()) return;
@@ -1016,6 +1027,7 @@ async function viewAltro(v, alive) {
   const m = d.meta || {};
   const totCred = d.crediti.reduce((s, r) => s + (r.dasaldare || 0), 0);
   v.innerHTML = `
+  ${settingsMenu()}
   ${sec("Cerca un conto", "nel periodo scelto")}
   <input class="search" id="q" type="search" placeholder="Tavolo, cliente, evento o numero…" autocomplete="off">
   <div class="card pad0" id="qres"><div class="empty">Scrivi per cercare, oppure lascia vuoto e premi invio per vedere tutti i conti del periodo.</div></div>
@@ -1045,8 +1057,10 @@ async function viewAltro(v, alive) {
     <p><b>Confronto</b>: sempre con lo stesso periodo dell'anno prima; per periodi fino a un mese si confrontano gli stessi giorni della settimana.</p>
     <p style="margin-bottom:0">I dati sono in sola lettura: la webapp non modifica mai l'archivio di Easyfatt.</p>
   </div>
-  <p style="text-align:center;margin:18px 0"><a class="btn" href="/logout">Esci</a></p>
+  <p style="text-align:center;margin:18px 0"><button class="btn" id="logout">Esci</button></p>
   ${versionLine()}`;
+  bindSettings(v);
+  $("#logout").onclick = doLogout;
 
   const q = $("#q");
   let timer;
@@ -1080,37 +1094,301 @@ function contiListWithDay(rows) {
 }
 
 
+// ------------------------------------------------------------ utente, permessi e azioni
+let ME = { user: { ruolo: "owner", sezioni: [] } };
+const isOwner = () => ME.user.ruolo === "owner" && !ME.impersonator;
+const canManage = () => ["owner", "admin"].includes(ME.user.ruolo);
+const hasSec = (s) => (ME.user.sezioni || []).includes(s);
+const RUOLI = { owner: "Proprietario", admin: "Amministratore", reader: "Lettura (tutto)", viewer: "Solo sezioni scelte" };
+const CANALI_DESC = { riepilogo: "ogni mattina, la giornata di ieri", fatture: "fatture /A scartate dallo SdI", fornitori: "nuove fatture dei fornitori seguiti", sistema: "archivio di Easyfatt fermo da più di 30 ore" };
+
+async function post(path, data) {
+  const r = await fetch(`/api/${path}`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(data || {}) });
+  let j = {};
+  try { j = await r.json(); } catch { /* vuota */ }
+  if (r.status === 401 && j.error === "login") { location.href = "/login"; throw new Error("login"); }
+  if (!r.ok) throw new Error(j.detail || j.error || `Errore ${r.status}`);
+  return j;
+}
+const flash = (msg) => { toast(msg); setTimeout(() => $("#toast").classList.remove("on"), 2200); };
+const when = (ts) => (ts ? new Date(ts).toLocaleString("it-IT", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "mai");
+
+function settingsMenu() {
+  const rows = [
+    ["notifiche-imp", "Notifiche", pushStatusText()],
+    ["account", "Account e sicurezza", `${esc(ME.user.nome || ME.user.email)} · ${ME.user.passkeys ? plural(ME.user.passkeys, "passkey", "passkey") : "nessuna passkey"}${ME.user.totp ? " · codice attivo" : ""}`],
+    ...(isStandalone() ? [] : [["installa", "Installa l'app", "icona sulla schermata Home"]]),
+    ...(isOwner() ? [["utenti", "Utenti e permessi", "famiglia e collaboratori"], ["registro", "Registro accessi", "chi è entrato e quando"]] : []),
+  ];
+  return `${sec("Impostazioni")}<div class="card pad0"><div class="list">${rows.map(([k, t, s]) => `<div class="li click" data-set="${k}"><div class="t">${t}</div><div class="s">${s}</div><div class="v chev">›</div></div>`).join("")}</div></div>`;
+}
+function bindSettings(v) {
+  v.querySelectorAll("[data-set]").forEach((el) => (el.onclick = () => ({ "notifiche-imp": openPushSettings, account: openAccount, installa: openInstall, utenti: openUsers, registro: openLog })[el.dataset.set]()));
+}
+
+// ---- account: password, passkey, codice
+async function refreshMe() {
+  try { const s = await (await fetch("/api/auth/state", { credentials: "same-origin" })).json(); if (s.stage === "full") ME = s; } catch { /* offline */ }
+}
+async function openAccount() {
+  openSheet(`<div class="empty">Carico…</div>`);
+  let pk = [];
+  try { pk = ME.impersonator ? [] : await api("auth/passkeys"); } catch (e) { openSheet(`<div class="err">${esc(e.message)}</div>`); return; }
+  const u = ME.user;
+  openSheet(`<h3>${esc(u.nome || u.email)}</h3><div class="meta">${esc(u.email)} · ${esc(RUOLI[u.ruolo] || u.ruolo)}</div>
+    ${ME.impersonator ? `<p class="note">Stai vedendo l'app come ${esc(u.nome)}: le impostazioni dell'account non si possono cambiare.</p>` : `
+    <h4 class="sh">Passkey</h4>
+    <p class="note" style="margin-top:0">Entri con Face ID, impronta o PIN del telefono. Puoi averne una per ogni dispositivo.</p>
+    <div class="list boxed">${pk.map((p) => `<div class="li"><div class="t">${esc(p.nome)}</div><div class="s">aggiunta ${esc(when(p.created_at))} · usata ${esc(when(p.last_used_at))}</div><div class="v"><button class="mini" data-delpk="${p.id}">Togli</button></div></div>`).join("") || '<div class="empty">Nessuna passkey</div>'}</div>
+    <button class="btn wide" id="addpk">+ Aggiungi una passkey su questo dispositivo</button>
+    <h4 class="sh">Codice a 6 cifre</h4>
+    <p class="note" style="margin-top:0">${u.totp ? "Attivo: puoi entrare anche con il codice dell'app Authenticator." : "Alternativa alla passkey, con un'app come Google Authenticator."}</p>
+    <div id="totpbox">${u.totp ? '<button class="btn wide" id="totpoff">Disattiva il codice</button>' : '<button class="btn wide" id="totpon">Attiva il codice</button>'}</div>
+    <h4 class="sh">Password</h4>
+    <form id="pwf" class="form"><input type="text" autocomplete="username" value="${esc(u.email)}" hidden>
+      <input type="password" id="pw0" placeholder="Password attuale" autocomplete="current-password" required>
+      <input type="password" id="pw1" placeholder="Password nuova (almeno 10 caratteri)" autocomplete="new-password" minlength="10" required>
+      <button class="btn wide" type="submit">Cambia la password</button></form>`}
+    <p style="text-align:center;margin:20px 0 4px"><button class="btn" id="esci">Esci da questo dispositivo</button></p>`);
+  const b = $("#sheetbody");
+  $("#esci", b).onclick = doLogout;
+  if (ME.impersonator) return;
+  $("#addpk", b).onclick = async () => { try { await Passkey.register(); await refreshMe(); flash("Passkey aggiunta"); openAccount(); } catch (e) { flash(e.message); } };
+  b.querySelectorAll("[data-delpk]").forEach((x) => (x.onclick = async () => { if (!confirm("Togliere questa passkey?")) return; try { await post("auth/passkeys/delete", { id: +x.dataset.delpk }); await refreshMe(); openAccount(); } catch (e) { flash(e.message); } }));
+  if ($("#totpoff", b)) $("#totpoff", b).onclick = async () => { if (!confirm("Disattivare il codice a 6 cifre?")) return; try { await post("auth/totp/disable"); await refreshMe(); openAccount(); } catch (e) { flash(e.message); } };
+  if ($("#totpon", b)) $("#totpon", b).onclick = async () => {
+    try {
+      const t = await post("auth/totp/setup");
+      $("#totpbox", b).innerHTML = `<div style="text-align:center"><div class="qr">${t.qr}</div><div class="secret">${esc(t.secret)}</div></div>
+        <form id="tf" class="form"><input id="tc" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000"><button class="btn wide" type="submit">Conferma il codice</button></form>`;
+      $("#tf", b).onsubmit = async (e) => { e.preventDefault(); try { await post("auth/totp/enable", { code: $("#tc", b).value }); await refreshMe(); flash("Codice attivato"); openAccount(); } catch (err) { flash(err.message); } };
+    } catch (e) { flash(e.message); }
+  };
+  $("#pwf", b).onsubmit = async (e) => { e.preventDefault(); try { await post("auth/password", { attuale: $("#pw0", b).value, nuova: $("#pw1", b).value }); flash("Password cambiata"); openAccount(); } catch (err) { flash(err.message); } };
+}
+async function doLogout() { try { await post("auth/logout"); } catch { /* già fuori */ } location.href = "/login"; }
+
+// ---- notifiche push
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+let pushSub = null;
+function pushStatusText() {
+  if (!pushSupported()) return isIOS() && !isStandalone() ? "su iPhone: prima installa l'app" : "non supportate da questo browser";
+  if (Notification.permission === "denied") return "bloccate nelle impostazioni del telefono";
+  return pushSub ? "attive su questo dispositivo" : "non attive su questo dispositivo";
+}
+async function loadPushSub() {
+  if (!pushSupported()) return null;
+  try { const reg = await navigator.serviceWorker.ready; pushSub = await reg.pushManager.getSubscription(); } catch { pushSub = null; }
+  return pushSub;
+}
+const keyToBytes = (s) => { s = s.replace(/-/g, "+").replace(/_/g, "/"); s += "=".repeat((4 - (s.length % 4)) % 4); return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); };
+async function enablePush() {
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error("Permesso negato: attivalo dalle impostazioni del telefono.");
+  const reg = await navigator.serviceWorker.ready;
+  const { key } = await api("push/key");
+  let sub = await reg.pushManager.getSubscription();
+  if (sub) {
+    const cur = sub.options && sub.options.applicationServerKey ? new Uint8Array(sub.options.applicationServerKey) : null;
+    const want = keyToBytes(key);
+    if (cur && (cur.length !== want.length || cur.some((x, i) => x !== want[i]))) { await sub.unsubscribe(); sub = null; }
+  }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyToBytes(key) });
+  await post("push/subscribe", sub.toJSON());
+  pushSub = sub;
+}
+async function disablePush() {
+  if (pushSub) { try { await post("push/unsubscribe", { endpoint: pushSub.endpoint }); } catch { /* ok */ } await pushSub.unsubscribe(); }
+  pushSub = null;
+}
+async function openPushSettings() {
+  await loadPushSub();
+  let d = { canali: [], muted: [] };
+  try { d = await api("notifiche", { limit: 1 }); } catch { /* ok */ }
+  const muted = new Set(d.muted || []);
+  const iosHint = isIOS() && !isStandalone();
+  openSheet(`<h3>Notifiche</h3><div class="meta">${esc(pushStatusText())}</div>
+    ${iosHint ? `<p class="note">Su iPhone le notifiche arrivano solo all'app installata: tocca <b>Condividi</b> e poi <b>Aggiungi alla schermata Home</b>, apri l'app dall'icona e torna qui.</p>` : ""}
+    ${pushSupported() && !ME.impersonator ? `<div class="row2">${pushSub ? '<button class="btn" id="poff">Disattiva qui</button><button class="btn gold" id="ptest">Manda una prova</button>' : '<button class="btn gold wide" id="pon">Attiva le notifiche su questo dispositivo</button>'}</div>` : ""}
+    <h4 class="sh">Cosa ricevere</h4>
+    <div class="list boxed">${(d.canali || []).map((c) => `<label class="li toggle"><div class="t">${esc(c.nome)}</div><div class="s">${esc(CANALI_DESC[c.k] || "")}</div><div class="v"><input type="checkbox" data-ch="${c.k}" ${muted.has(c.k) ? "" : "checked"} ${ME.impersonator ? "disabled" : ""}></div></label>`).join("") || '<div class="empty">Nessun avviso disponibile per il tuo utente</div>'}</div>
+    ${canManage() ? `<p class="note">Le fatture dei fornitori arrivano solo per i fornitori che segui: apri un fornitore in <b>Fatture › Fornitori</b> e attiva «Avvisami».</p>` : ""}`);
+  const b = $("#sheetbody");
+  if ($("#pon", b)) $("#pon", b).onclick = async () => { try { await enablePush(); flash("Notifiche attive"); openPushSettings(); } catch (e) { flash(e.message); } };
+  if ($("#poff", b)) $("#poff", b).onclick = async () => { await disablePush(); openPushSettings(); };
+  if ($("#ptest", b)) $("#ptest", b).onclick = async () => { try { await post("push/test"); flash("Prova inviata"); } catch (e) { flash(e.message); } };
+  b.querySelectorAll("[data-ch]").forEach((x) => (x.onchange = async () => {
+    const m = [...b.querySelectorAll("[data-ch]")].filter((c) => !c.checked).map((c) => c.dataset.ch);
+    try { const r = await post("notifiche/silenzia", { muted: m }); ME.user.muted = r.muted; } catch (e) { flash(e.message); }
+  }));
+}
+
+// ---- centro notifiche
+let unread = 0;
+function setBell(n) {
+  unread = n;
+  const b = $("#bellcount");
+  if (b) { b.textContent = n > 99 ? "99+" : String(n); b.hidden = !n; }
+  try { if (navigator.setAppBadge) n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } catch { /* non supportato */ }
+}
+async function refreshBell() { try { const d = await api("notifiche", { limit: 1 }); setBell(d.non_letti); } catch { /* ok */ } }
+const CH_ICON = { riepilogo: "☀", fatture: "!", fornitori: "€", sistema: "⟳" };
+async function viewNotifiche(v, alive) {
+  const d = await api("notifiche", { limit: 100 });
+  if (!alive()) return;
+  destroyCharts();
+  setBell(d.non_letti);
+  v.innerHTML = `<div class="sec"><h2>Avvisi</h2>${d.non_letti ? '<button class="mini" id="allread">Segna tutti come letti</button>' : ""}</div>
+    <div class="card pad0"><div class="list">${d.eventi.map((e) => `<div class="li click notif ${e.letto ? "" : "unread"}" data-ev="${e.id}" data-url="${esc(e.url || "")}">
+      <div class="t"><span class="nico ch-${e.channel}">${CH_ICON[e.channel] || "•"}</span>${esc(e.title)}</div>
+      <div class="s wrap">${esc(e.body)}</div><div class="s">${esc(when(e.created_at))}</div></div>`).join("") || '<div class="empty">Nessun avviso per ora. Qui arrivano riepiloghi, fatture scartate, fatture dei fornitori seguiti e problemi di aggiornamento.</div>'}</div></div>
+    <p style="text-align:center"><button class="btn" id="pset">Impostazioni notifiche</button></p>`;
+  $("#pset").onclick = openPushSettings;
+  if ($("#allread")) $("#allread").onclick = async () => { await post("notifiche/letto", { tutte: true }); show(); };
+  v.querySelectorAll("[data-ev]").forEach((el) => (el.onclick = async () => {
+    post("notifiche/letto", { ids: [+el.dataset.ev] }).then(refreshBell).catch(() => {});
+    const h = (el.dataset.url || "").split("#")[1];
+    if (h && VIEWS[h] && allowedTab(h)) go(h); else { el.classList.remove("unread"); }
+  }));
+}
+
+// ---- fornitori seguiti
+let seguiti = null;
+async function followToggleHtml(key) {
+  if (!canManage()) return "";
+  if (!seguiti) { try { seguiti = new Set((await api("fornitori/seguiti")).seguiti); } catch { seguiti = new Set(); } }
+  return `<label class="follow"><input type="checkbox" id="follow" ${seguiti.has(key) ? "checked" : ""}><span><b>Avvisami delle nuove fatture</b><br><small>notifica a ogni fattura ricevuta da questo fornitore</small></span></label>`;
+}
+function bindFollow(key) {
+  const c = $("#follow");
+  if (!c) return;
+  c.onchange = async () => {
+    try { const r = await post("fornitori/segui", { key, on: c.checked }); seguiti = new Set(r.seguiti); flash(c.checked ? "Ti avviso alle prossime fatture" : "Avvisi tolti"); } catch (e) { c.checked = !c.checked; flash(e.message); }
+  };
+}
+
+// ---- utenti e permessi (solo proprietario)
+let usersData = null;
+async function openUsers() {
+  openSheet(`<div class="empty">Carico…</div>`);
+  try { usersData = await api("users"); } catch (e) { openSheet(`<div class="err">${esc(e.message)}</div>`); return; }
+  const secName = Object.fromEntries(usersData.sezioni.map((s) => [s.k, s.nome]));
+  openSheet(`<h3>Utenti e permessi</h3><div class="meta">Ognuno entra con la sua email; al primo accesso cambia la password provvisoria.</div>
+    <div class="list boxed">${usersData.utenti.map((u) => `<div class="li click" data-user="${u.id}">
+      <div class="t">${esc(u.nome || u.email)}${u.attivo ? "" : " · <span class='off'>disattivato</span>"}</div>
+      <div class="s">${esc(RUOLI[u.ruolo] || u.ruolo)}${u.ruolo === "viewer" ? ": " + esc(u.sezioni.map((s) => secName[s]).join(", ") || "nessuna sezione") : ""}</div>
+      <div class="s">ultimo accesso ${esc(when(u.ultimo_accesso))}${u.passkeys ? " · passkey" : ""}${u.must_change ? " · deve ancora entrare" : ""}</div>
+      <div class="v chev">${u.ruolo === "owner" ? "" : "›"}</div></div>`).join("")}</div>
+    <button class="btn gold wide" id="adduser">+ Aggiungi una persona</button>
+    <p class="note"><b>Amministratore</b>: vede tutto e riceve gli avvisi tecnici. <b>Lettura</b>: vede tutte le sezioni. <b>Solo sezioni scelte</b>: vede solo le sezioni che spunti. Il riepilogo della giornata arriva solo a te.</p>`);
+  $("#adduser").onclick = () => editUser(null);
+  $("#sheetbody").querySelectorAll("[data-user]").forEach((el) => (el.onclick = () => { const u = usersData.utenti.find((x) => x.id === +el.dataset.user); if (u.ruolo !== "owner") editUser(u); }));
+}
+function editUser(u) {
+  const ruolo = u ? u.ruolo : "viewer";
+  const scelte = new Set(u ? u.sezioni_scelte : ["oggi", "vendite"]);
+  openSheet(`<h3>${u ? esc(u.nome || u.email) : "Nuova persona"}</h3>
+    <form id="uf" class="form">
+      <label>Nome<input id="un" value="${esc(u ? u.nome : "")}" required></label>
+      <label>Email<input id="ue" type="email" value="${esc(u ? u.email : "")}" autocapitalize="off" required></label>
+      <label>Ruolo<select id="ur">${usersData.ruoli.map((r) => `<option value="${r}" ${r === ruolo ? "selected" : ""}>${RUOLI[r]}</option>`).join("")}</select></label>
+      <div id="usec" ${ruolo === "viewer" ? "" : "hidden"}><div class="lbl">Sezioni che può vedere</div>
+        <div class="checks">${usersData.sezioni.map((s) => `<label><input type="checkbox" value="${s.k}" ${scelte.has(s.k) ? "checked" : ""}> ${esc(s.nome)}</label>`).join("")}</div></div>
+      ${u ? `<label class="inline"><input type="checkbox" id="ua" ${u.attivo ? "checked" : ""}> Accesso attivo</label>` : ""}
+      <button class="btn gold wide" type="submit">${u ? "Salva" : "Crea e genera la password"}</button>
+    </form>
+    ${u ? `<div class="row2"><button class="btn" id="imp">Accedi come ${esc(u.nome || "")}</button><button class="btn" id="reset">Nuova password</button></div>` : ""}
+    <div id="pwout"></div>
+    <p style="text-align:center"><button class="mini" id="backu">‹ Tutti gli utenti</button></p>`);
+  const b = $("#sheetbody");
+  $("#ur", b).onchange = () => ($("#usec", b).hidden = $("#ur", b).value !== "viewer");
+  $("#backu", b).onclick = openUsers;
+  const showPw = (p, email) => { $("#pwout", b).innerHTML = `<div class="pwbox">Password provvisoria per <b>${esc(email)}</b>:<div class="pw">${esc(p)}</div><small>Comunicala a voce o di persona: al primo accesso dovrà sceglierne una sua. Non la mostro più.</small></div>`; };
+  $("#uf", b).onsubmit = async (e) => {
+    e.preventDefault();
+    const data = { id: u ? u.id : null, nome: $("#un", b).value, email: $("#ue", b).value, ruolo: $("#ur", b).value, sezioni: [...b.querySelectorAll(".checks input:checked")].map((c) => c.value), attivo: u ? $("#ua", b).checked : true };
+    try { const r = await post("users/save", data); if (r.password) { usersData = await api("users"); showPw(r.password, data.email); $("#uf", b).hidden = true; } else { flash("Salvato"); openUsers(); } } catch (err) { flash(err.message); }
+  };
+  if (u) {
+    $("#reset", b).onclick = async () => { if (!confirm(`Generare una nuova password per ${u.nome || u.email}? Le sue passkey verranno tolte.`)) return; try { const r = await post("users/reset", { id: u.id }); showPw(r.password, u.email); } catch (err) { flash(err.message); } };
+    $("#imp", b).onclick = async () => { try { await post("users/impersonate", { id: u.id }); location.href = "/#oggi"; location.reload(); } catch (err) { flash(err.message); } };
+  }
+}
+async function openLog() {
+  openSheet(`<div class="empty">Carico…</div>`);
+  const L = { login: "accesso", login_passkey: "accesso con passkey", login_codice: "accesso con codice", password_ok: "password giusta", login_ko: "password sbagliata", logout: "uscita", passkey_aggiunta: "passkey aggiunta", passkey_tolta: "passkey tolta", passkey_ko: "passkey rifiutata", passkey_sconosciuta: "passkey sconosciuta", codice_ko: "codice sbagliato", codice_attivato: "codice attivato", codice_disattivato: "codice disattivato", password_cambiata: "password cambiata", utente_creato: "utente creato", utente_modificato: "utente modificato", utente_reset: "nuova password a", accedi_come: "accedi come", accedi_come_fine: "fine accedi come", owner_creato: "proprietario creato", owner_reset: "accesso proprietario reimpostato", fornitore_seguito: "segue fornitore", fornitore_non_seguito: "non segue più" };
+  try {
+    const rows = await api("access-log");
+    openSheet(`<h3>Registro accessi</h3><div class="meta">ultimi 200 movimenti</div><div class="list boxed">${rows.map((r) => `<div class="li"><div class="t ${/ko|sconosciuta/.test(r.action) ? "bad" : ""}">${esc(L[r.action] || r.action)}${r.detail ? ` · ${esc(r.detail)}` : ""}</div><div class="s">${esc(r.chi || "—")} · ${esc(when(r.created_at))} · ${esc(uaShort(r.ua))}</div></div>`).join("") || '<div class="empty">Vuoto</div>'}</div>`);
+  } catch (e) { openSheet(`<div class="err">${esc(e.message)}</div>`); }
+}
+const uaShort = (ua) => { ua = ua || ""; for (const [k, n] of [["iPhone", "iPhone"], ["iPad", "iPad"], ["Android", "Android"], ["Macintosh", "Mac"], ["Windows", "Windows"]]) if (ua.includes(k)) return n; return ua ? "browser" : ""; };
+
+// ---- «Accedi come»: fascia in alto
+function impersonationBanner() {
+  const el = $("#impbar");
+  if (!ME.impersonator) { el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = `<span>Stai vedendo l'app come <b>${esc(ME.user.nome || ME.user.email)}</b></span><button id="impstop">Torna a ${esc(ME.impersonator)}</button>`;
+  $("#impstop").onclick = async () => { const r = await post("users/impersonate/stop"); location.href = r.login ? "/login" : "/#altro"; if (!r.login) location.reload(); };
+}
+
+// ---- installazione
+let installEvt = null;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; });
+window.addEventListener("appinstalled", () => { installEvt = null; flash("App installata"); });
+const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function openInstall() {
+  if (installEvt) {
+    openSheet(`<h3>Installa l'app</h3><p class="note">Aggiunge l'icona dell'Antico Carro sulla schermata Home: si apre a tutto schermo e può ricevere le notifiche.</p><button class="btn gold wide" id="inst">Installa</button>`);
+    $("#inst").onclick = async () => { installEvt.prompt(); const r = await installEvt.userChoice; installEvt = null; closeSheet(); if (r.outcome === "accepted") flash("Installata"); };
+    return;
+  }
+  openSheet(`<h3>Installa l'app</h3>${isIOS() ? `<ol class="steps-ios">
+      <li>Apri questa pagina con <b>Safari</b>.</li>
+      <li>Tocca <b>Condividi</b> <span class="ios-ico">⬆︎</span> in basso.</li>
+      <li>Scorri e scegli <b>Aggiungi alla schermata Home</b>, poi <b>Aggiungi</b>.</li>
+      <li>Apri l'app dalla nuova icona e attiva le notifiche da <b>Altro › Notifiche</b>.</li></ol>`
+    : `<p class="note">Dal menu del browser (⋮) scegli <b>Installa app</b> o <b>Aggiungi a schermata Home</b>.</p>`}`);
+}
+
 // ------------------------------------------------------------ versione e aggiornamento forzato
 const versionLine = () => `<div class="version">Versione <b>${esc(window.APP_VERSION_LABEL || "?")}</b> · build ${esc(window.APP_BUILD || "?")}</div>`;
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); }
 let updating = false;
+const typing = () => { const a = document.activeElement; return a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT" || a.isContentEditable); };
 async function checkVersion() {
   if (updating) return;
   try {
     const r = await fetch("/api/version", { cache: "no-store" });
     if (!r.ok) return;
     const v = await r.json();
-    if (v.id && window.APP_VERSION && v.id !== window.APP_VERSION) {
-      updating = true;
-      toast(`Nuova versione ${v.version}: aggiorno…`);
-      try {
-        if ("caches" in window) await Promise.all((await caches.keys()).map((k) => caches.delete(k)));
-        const regs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : [];
-        await Promise.all(regs.map((g) => g.update().catch(() => {})));
-      } catch { /* niente da pulire */ }
-      setTimeout(() => location.reload(), 900);
-    }
+    if (!(v.id && window.APP_VERSION && v.id !== window.APP_VERSION)) return;
+    if (typing() || $("#sheet").classList.contains("on") && $("#sheetbody form")) { setTimeout(checkVersion, 20000); return; }   // non interrompo chi sta scrivendo
+    updating = true;
+    toast(`Nuova versione ${v.version}: aggiorno…`);
+    try {
+      if ("caches" in window) await Promise.all((await caches.keys()).map((k) => caches.delete(k)));
+      const regs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : [];
+      await Promise.all(regs.map((g) => g.update().catch(() => {})));
+    } catch { /* niente da pulire */ }
+    setTimeout(() => { history.replaceState(null, "", "/#oggi"); location.reload(); }, 900);
   } catch { /* offline: riprovo più tardi */ }
 }
 
 // ------------------------------------------------------------ navigazione
-const VIEWS = { oggi: ["Oggi", viewOggi], andamento: ["Andamento", viewAndamento], grafici: ["Grafici", viewGrafici], vendite: ["Vendite", viewVendite], menu: ["Analisi del menù", viewMenu], fatture: ["Fatture", viewFatture], altro: ["Altro", viewAltro] };
+const VIEWS = { oggi: ["Oggi", viewOggi], andamento: ["Andamento", viewAndamento], grafici: ["Grafici", viewGrafici], vendite: ["Vendite", viewVendite], menu: ["Analisi del menù", viewMenu], fatture: ["Fatture", viewFatture], altro: ["Altro", viewAltro], notifiche: ["Avvisi", viewNotifiche] };
+const allowedTab = (t) => (t === "altro" || t === "notifiche" ? true : hasSec(t === "menu" ? "vendite" : t));
+const firstTab = () => ["oggi", "andamento", "grafici", "vendite", "fatture"].find(allowedTab) || "altro";
 let seq = 0;
 async function show() {
+  if (!allowedTab(state.tab)) state.tab = firstTab();
   const my = ++seq;
   const [title, fn] = VIEWS[state.tab];
   $("#title").textContent = title;
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === (state.tab === "menu" ? "vendite" : state.tab)));
+  $("#bell").classList.toggle("on", state.tab === "notifiche");
   renderPeriodBar();
   const v = $("#view");
   v.classList.add("loading");
@@ -1128,9 +1406,11 @@ function go(tab) {
   state.tab = tab;
   if (location.hash !== "#" + tab) history.replaceState(null, "", "#" + tab);
   window.scrollTo(0, 0);
+  closeSheet();
   show();
 }
 document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => go(t.dataset.tab)));
+$("#bell").onclick = () => go("notifiche");
 window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (VIEWS[h] && h !== state.tab) go(h); });
 
 async function loadSync() {
@@ -1143,16 +1423,33 @@ async function loadSync() {
       $("#sync").innerHTML = `aggiornato<br>${mins < 60 ? `${Math.max(mins, 0)} min fa` : d.toLocaleString("it-IT", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
     }
   } catch { /* non bloccante */ }
+  refreshBell();
 }
 
-const start = location.hash.slice(1) === "costi" ? "fatture" : location.hash.slice(1);
-state.tab = VIEWS[start] ? start : "oggi";
-show();
-loadSync();
-setInterval(loadSync, 120000);
-checkVersion();
-setInterval(checkVersion, 60000);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadSync(); checkVersion(); } });
-window.addEventListener("pageshow", (e) => { if (e.persisted) checkVersion(); });
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js?v=" + encodeURIComponent(window.APP_VERSION || "")).catch(() => {});
+async function boot() {
+  try {
+    const s = await (await fetch("/api/auth/state", { credentials: "same-origin" })).json();
+    if (s.stage !== "full") { location.href = "/login"; return; }
+    ME = s;
+  } catch { /* offline: provo comunque */ }
+  document.querySelectorAll(".tab").forEach((t) => (t.hidden = !allowedTab(t.dataset.tab)));
+  impersonationBanner();
+  const start = location.hash.slice(1) === "costi" ? "fatture" : location.hash.slice(1);
+  state.tab = VIEWS[start] ? start : firstTab();
+  show();
+  loadSync();
+  setInterval(loadSync, 120000);
+  checkVersion();
+  setInterval(checkVersion, 180000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadSync(); checkVersion(); } });
+  window.addEventListener("pageshow", (e) => { if (e.persisted) checkVersion(); });
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js?v=" + encodeURIComponent(window.APP_VERSION || ""), { scope: "/", updateViaCache: "none" }).then(loadPushSub).catch(() => {});
+    navigator.serviceWorker.addEventListener("message", (e) => {
+      if (e.data && e.data.type === "push") { refreshBell(); if (state.tab === "notifiche") show(); }
+      if (e.data && e.data.type === "open") { const h = new URL(e.data.url).hash.slice(1); if (VIEWS[h]) go(h); }
+    });
+  }
+}
+boot();
 })();

@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="/static/style.css?v={{V}}">
 </head>
 <body>
+<div class="impbar" id="impbar" hidden></div>
 <header class="top">
   <div class="top-row">
     <img class="logo" src="/static/icons/logo-160.webp?v=2" alt="L'Antico Carro" width="48" height="48">
@@ -24,6 +25,7 @@
       <h1 id="title">Oggi</h1>
     </div>
     <div class="sync" id="sync"></div>
+    <button class="bell" id="bell" aria-label="Avvisi"><svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span id="bellcount" hidden>0</span></button>
   </div>
   <div id="periodbar"></div>
 </header>
@@ -56,6 +58,7 @@
 <div class="toast" id="toast"></div>
 
 <script src="/static/vendor/chart.umd.min.js?v=4.6.3"></script>
+<script src="/static/webauthn.js?v={{V}}"></script>
 <script>window.APP_VERSION = "{{V}}"; window.APP_VERSION_LABEL = "{{VERSION}}"; window.APP_BUILD = "{{BUILD}}";</script>
 <script src="/static/app.js?v={{V}}"></script>
 </body>

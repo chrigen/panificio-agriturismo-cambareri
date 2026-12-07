@@ -2,15 +2,114 @@
 <html lang="it"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow"><meta name="theme-color" content="#e6dcc6">
-<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png?v=2">
 <title>Accesso · L'Antico Carro</title><link rel="stylesheet" href="/static/style.css?v={{V}}">
-<style>body{padding:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
-.box{width:min(360px,90vw);text-align:center}.box img{width:120px;height:120px;border-radius:50%;background:#fff;box-shadow:0 4px 18px rgba(47,45,42,.12)}
-.box h1{font-family:Marcellus,Georgia,serif;font-weight:400;font-size:30px;margin:16px 0 2px}.box p{color:var(--text-2);margin:0 0 18px}
-.box input{width:100%;font-size:17px;padding:13px 14px;border-radius:12px;border:1px solid var(--line);background:#fff;margin-bottom:10px}
-.box button{width:100%;font-size:16px;font-weight:700;padding:14px;border:0;border-radius:999px;background:var(--gold);color:#24160b}
-.ver{color:var(--text-3);font-size:12px;margin-top:22px}.msg{color:var(--bad);min-height:20px;font-size:14px;margin-top:10px}</style></head>
-<body><form class="box" method="post" action="/login">
-<img src="/static/icons/logo-160.webp?v=2" alt="L'Antico Carro"><h1>L'Antico Carro</h1><p>Statistiche del locale</p>
-<input type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus required>
-<button type="submit">Entra</button><div class="msg">{{MSG}}</div><div class="ver">versione {{VERSION}}</div></form></body></html>
+<style>
+body{padding:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
+.box{width:min(380px,92vw);text-align:center;padding:24px 0}
+.box img.logo{width:112px;height:112px;border-radius:50%;background:#fff;box-shadow:0 4px 18px rgba(47,45,42,.12)}
+.box h1{font-family:Marcellus,Georgia,serif;font-weight:400;font-size:29px;margin:14px 0 2px}
+.box .lead{color:var(--text-2);margin:0 0 18px;font-size:15px}
+.box label{display:block;text-align:left;font-size:13px;color:var(--text-2);margin:0 0 4px 4px}
+.box input{width:100%;font-size:17px;padding:13px 14px;border-radius:12px;border:1px solid var(--line);background:#fff;margin-bottom:12px}
+.box input.code{text-align:center;letter-spacing:.35em;font-size:24px;font-variant-numeric:tabular-nums}
+.box .primary{width:100%;font-size:16px;font-weight:700;padding:14px;border:0;border-radius:999px;background:var(--gold);color:#24160b}
+.box .secondary{width:100%;font-size:15px;font-weight:600;padding:13px;border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--text);margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px}
+.box .secondary svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.box .link{background:none;border:0;color:var(--gold-dark);font-weight:600;font-size:14px;margin-top:14px;text-decoration:underline}
+.or{display:flex;align-items:center;gap:10px;color:var(--text-3);font-size:12px;margin:16px 0 6px}.or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
+.steps{display:flex;gap:6px;justify-content:center;margin:0 0 14px}.steps i{width:28px;height:4px;border-radius:2px;background:var(--line)}.steps i.on{background:var(--gold)}
+.qr{background:#fff;border-radius:14px;padding:10px;display:inline-block;margin:4px 0 8px}.qr svg{width:180px;height:180px;display:block}
+.secret{font-family:ui-monospace,monospace;font-size:13px;word-break:break-all;color:var(--text-2);margin-bottom:12px}
+.ver{color:var(--text-3);font-size:12px;margin-top:22px}.msg{color:var(--bad);min-height:20px;font-size:14px;margin-top:10px}
+.ok{color:var(--good)}
+</style></head>
+<body><div class="box" id="box">
+<img class="logo" src="/static/icons/logo-160.webp?v=2" alt="L'Antico Carro"><h1>L'Antico Carro</h1>
+<div id="step"><p class="lead">Carico…</p></div>
+<div class="msg" id="msg"></div><div class="ver">versione {{VERSION}}</div></div>
+<script src="/static/webauthn.js?v={{V}}"></script>
+<script>
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const key = '<svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="4"/><path d="M11 11l9 9M16 16l2-2M18.5 18.5l2-2"/></svg>';
+  const msg = (t, ok) => { const m = $("#msg"); m.textContent = t || ""; m.className = "msg" + (ok ? " ok" : ""); };
+  const busy = (btn, on) => { if (btn) { btn.disabled = on; btn.style.opacity = on ? 0.6 : 1; } };
+  let state = { stage: null, user: null };
+
+  async function load() {
+    try { state = await (await fetch("/api/auth/state", { credentials: "same-origin" })).json(); } catch { state = { stage: null }; }
+    render();
+  }
+  function after(r) { state = r; msg(""); if (r.stage === "full") { location.replace("/"); return; } render(); }
+
+  function render() {
+    const s = state.stage, u = state.user || {};
+    const el = $("#step");
+    if (!s) {
+      el.innerHTML = `<p class="lead">Statistiche del locale</p>
+        <form id="f"><label for="em">Email</label><input id="em" type="email" autocomplete="username webauthn" required inputmode="email" autocapitalize="off">
+        <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
+        <button class="primary" type="submit">Entra</button></form>
+        ${Passkey.supported() ? `<div class="or">oppure</div><button class="secondary" id="pk">${key}Accedi con la passkey</button>` : ""}`;
+      $("#f").onsubmit = async (e) => {
+        e.preventDefault(); const b = e.submitter; busy(b, true); msg("");
+        try { after(await Passkey.post("/api/auth/login", { email: $("#em").value, password: $("#pw").value })); } catch (err) { msg(err.message); } finally { busy(b, false); }
+      };
+      if ($("#pk")) $("#pk").onclick = async (e) => { busy(e.currentTarget, true); msg(""); try { after(await Passkey.login()); } catch (err) { msg(err.message); } finally { busy(e.currentTarget, false); } };
+      return;
+    }
+    if (s === "totp") {
+      el.innerHTML = `<p class="lead">Ciao ${esc(u.nome || "")}, conferma che sei tu.</p>
+        ${u.passkeys ? `<button class="primary" id="pk">Usa la passkey</button>` : ""}
+        ${u.totp ? `${u.passkeys ? '<div class="or">oppure il codice</div>' : ""}<form id="f"><input class="code" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" ${u.passkeys ? "" : "autofocus"}>
+        <button class="${u.passkeys ? "secondary" : "primary"}" type="submit">Conferma il codice</button></form>` : ""}
+        <button class="link" id="back">Esci e usa un altro utente</button>`;
+      if ($("#pk")) { $("#pk").onclick = async (e) => { busy(e.currentTarget, true); msg(""); try { after(await Passkey.login()); } catch (err) { msg(err.message); } finally { busy(e.currentTarget, false); } }; }
+      if ($("#f")) $("#f").onsubmit = async (e) => { e.preventDefault(); msg(""); try { after(await Passkey.post("/api/auth/totp/verify", { code: $("#code").value })); } catch (err) { msg(err.message); } };
+      $("#back").onclick = logout;
+      return;
+    }
+    if (s === "setup" && u.must_change) {
+      el.innerHTML = `<div class="steps"><i class="on"></i><i></i></div>
+        <p class="lead">Benvenuto ${esc(u.nome || "")}! Primo accesso: scegli una password tua (almeno 10 caratteri).</p>
+        <form id="f"><input type="text" autocomplete="username" value="${esc(u.email)}" hidden>
+        <label for="n1">Password nuova</label><input id="n1" type="password" autocomplete="new-password" minlength="10" required autofocus>
+        <label for="n2">Ripeti la password</label><input id="n2" type="password" autocomplete="new-password" minlength="10" required>
+        <button class="primary" type="submit">Salva la password</button></form>
+        <button class="link" id="back">Esci</button>`;
+      $("#f").onsubmit = async (e) => {
+        e.preventDefault(); msg("");
+        if ($("#n1").value !== $("#n2").value) { msg("Le due password non sono uguali."); return; }
+        try { after(await Passkey.post("/api/auth/password", { nuova: $("#n1").value })); } catch (err) { msg(err.message); }
+      };
+      $("#back").onclick = logout;
+      return;
+    }
+    if (s === "setup") {
+      el.innerHTML = `<div class="steps"><i class="on"></i><i class="on"></i></div>
+        <p class="lead">Ultimo passo: registra una <b>passkey</b>. Dalla prossima volta entri con Face ID, impronta o PIN del telefono, senza password.</p>
+        <button class="primary" id="pk">Registra la passkey</button>
+        <button class="link" id="otp">Non posso: usa un codice (Google Authenticator)</button>
+        <div id="otpbox"></div>
+        <button class="link" id="back" style="display:block;margin:10px auto 0">Esci</button>`;
+      $("#pk").onclick = async (e) => { busy(e.currentTarget, true); msg(""); try { after(await Passkey.register()); } catch (err) { msg(err.message); } finally { busy(e.currentTarget, false); } };
+      $("#otp").onclick = async () => {
+        msg("");
+        try {
+          const t = await Passkey.post("/api/auth/totp/setup");
+          $("#otpbox").innerHTML = `<p class="lead" style="margin-top:14px">Inquadra il codice con l'app Authenticator, poi scrivi le 6 cifre che vedi.</p>
+            <div class="qr">${t.qr}</div><div class="secret">${esc(t.secret)}</div>
+            <form id="f2"><input class="code" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">
+            <button class="primary" type="submit">Attiva il codice</button></form>`;
+          $("#f2").onsubmit = async (e) => { e.preventDefault(); msg(""); try { after(await Passkey.post("/api/auth/totp/enable", { code: $("#code").value })); } catch (err) { msg(err.message); } };
+        } catch (err) { msg(err.message); }
+      };
+      $("#back").onclick = logout;
+    }
+  }
+  async function logout() { try { await Passkey.post("/api/auth/logout"); } catch { /* già fuori */ } state = { stage: null }; render(); }
+  load();
+})();
+</script></body></html>

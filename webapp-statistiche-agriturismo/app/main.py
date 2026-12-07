@@ -1,41 +1,40 @@
 """Webapp statistiche dell'Agriturismo L'Antico Carro (dati Easyfatt, sola lettura)."""
 import datetime as dt
 import decimal
-import hashlib
-import hmac
 import json
 import os
 import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
+from starlette.concurrency import run_in_threadpool
 
+from . import auth, notify, store
 from . import queries as Q
+from .db import pool, run, wrun
 
 TZ = ZoneInfo("Europe/Rome")
 STATIC = Path(__file__).parent / "static"
-APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
-PREVIEW_TOKEN = os.environ.get("PREVIEW_TOKEN", "")
-SECRET = (os.environ.get("SECRET_KEY") or hashlib.sha256(("ac:" + APP_PASSWORD).encode()).hexdigest()).encode()
-COOKIE = "ac_sess"
 APP_VERSION = (Path(__file__).parent / "VERSION").read_text().strip()
 BUILD = (os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "dev")[:7]
 VERSION_ID = f"{APP_VERSION}-{BUILD}"   # cambia a ogni deploy: i telefoni ricaricano l'app
-SESSION_DAYS = 90
 
-pool = ConnectionPool(os.environ["DATABASE_URL"], min_size=1, max_size=4, open=False,
-                      kwargs={"row_factory": dict_row, "autocommit": False})
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(auth.router)
+app.include_router(notify.router)
 
 
 @app.on_event("startup")
 def _open():
-    pool.open(wait=False)
+    pool.open(wait=True, timeout=60)
+    wrun(store.migrate)
+    wrun(auth.bootstrap_owner)
+    notify.vapid()
+    if os.environ.get("ALERTS", "1") == "1":
+        notify.start_scheduler()
     if os.environ.get("SELFTEST") == "1":
         import threading
         threading.Thread(target=_selftest, daemon=True).start()
@@ -77,32 +76,6 @@ def _selftest():
             out(name, run(fn), t0)
     except Exception as e:
         print(f"[selftest] ERRORE {e!r}", flush=True)
-
-
-class DB:
-    """Connessione in transazione di sola lettura."""
-
-    def __init__(self, conn):
-        self.c = conn
-
-    def all(self, sql, params):
-        with self.c.cursor() as cur:
-            cur.execute(sql, params)
-            return [dict(r) for r in cur.fetchall()]
-
-    def one(self, sql, params):
-        rows = self.all(sql, params)
-        return rows[0] if rows else None
-
-
-def run(fn, *args):
-    with pool.connection() as conn:
-        conn.execute("SET TRANSACTION READ ONLY")
-        conn.execute("SET LOCAL statement_timeout = '20s'")
-        try:
-            return fn(DB(conn), *args)
-        finally:
-            conn.rollback()
 
 
 # ---------------------------------------------------------------- cache
@@ -150,31 +123,64 @@ def js(data):
                     headers={"Cache-Control": "no-store"})
 
 
-# ---------------------------------------------------------------- accesso
+# ---------------------------------------------------------------- accesso e permessi
 
-def _sign(exp):
-    return hmac.new(SECRET, f"ok:{exp}".encode(), hashlib.sha256).hexdigest()
+PUBLIC = ("/login", "/manifest.webmanifest", "/sw.js", "/healthz", "/api/version", "/favicon.ico")
+# sezioni che danno accesso a ciascuna API dei dati (basta averne una)
+API_SECTIONS = {
+    "/api/oggi": {"oggi"},
+    "/api/andamento": {"andamento"},
+    "/api/grafici": {"grafici"},
+    "/api/menu": {"vendite"},
+    "/api/vendite": {"vendite"},
+    "/api/conti": {"oggi", "andamento", "vendite", "altro"},
+    "/api/conto/": {"oggi", "andamento", "vendite", "altro", "fatture"},
+    "/api/fatture": {"fatture"},
+    "/api/ricevute": {"fatture"},
+    "/api/fornitore": {"fatture"},
+    "/api/costi": {"fatture"},
+    "/api/fornitori/": {"fatture"},
+    "/api/altro": {"altro"},
+}
 
 
-def authorized(request: Request):
-    if PREVIEW_TOKEN and hmac.compare_digest(request.headers.get("x-preview-token", ""), PREVIEW_TOKEN):
+def _allowed(path, u):
+    for prefix, secs in API_SECTIONS.items():
+        if path == prefix or path.startswith(prefix if prefix.endswith("/") else prefix + "/"):
+            return bool(secs & set(auth.sections_of(u)))
+    return True
+
+
+def _same_origin(request):
+    origin = request.headers.get("origin")
+    if not origin:
         return True
-    raw = request.cookies.get(COOKIE, "")
-    try:
-        exp, sig = raw.split(".", 1)
-        return int(exp) > time.time() and hmac.compare_digest(sig, _sign(exp))
-    except ValueError:
-        return False
+    return origin == f"{request.url.scheme}://{request.url.netloc}"
 
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
     path = request.url.path
-    public = path in ("/login", "/manifest.webmanifest", "/sw.js", "/healthz", "/api/version") or path.startswith("/static/")
-    if not public and not authorized(request):
-        if path.startswith("/api/"):
-            return JSONResponse({"error": "login"}, status_code=401)
-        return RedirectResponse("/login", status_code=303)
+    if path.startswith("/static/") or path in ("/healthz", "/api/version"):
+        return await call_next(request)
+    if request.method not in ("GET", "HEAD"):
+        # difesa CSRF: solo JSON e solo dalla stessa origine
+        if not request.headers.get("content-type", "").startswith("application/json") or not _same_origin(request):
+            return JSONResponse({"error": "richiesta non consentita"}, status_code=403)
+    try:
+        u = await run_in_threadpool(auth.current, request)
+    except Exception as e:  # noqa: BLE001 - DB non raggiungibile
+        print(f"[guard] {e!r}", flush=True)
+        return JSONResponse({"error": "servizio non disponibile"}, status_code=503)
+    request.state.sess = u
+    public = path in PUBLIC or path.startswith("/api/auth/")
+    if not public:
+        if not u or u.get("stage") != "full":
+            if path.startswith("/api/"):
+                return JSONResponse({"error": "login"}, status_code=401)
+            return RedirectResponse("/login", status_code=303)
+        if path.startswith("/api/") and not _allowed(path, u):
+            return JSONResponse({"error": "Sezione non disponibile per il tuo utente."}, status_code=403)
     resp = await call_next(request)
     resp.headers["X-Robots-Tag"] = "noindex, nofollow"
     return resp
@@ -191,42 +197,21 @@ NO_CACHE = {"Cache-Control": "no-cache, no-store, must-revalidate"}
 
 
 @app.get("/login", response_class=HTMLResponse)
-def login_page(err: int = 0):
-    msg = ""
-    if not APP_PASSWORD:
-        msg = "Accesso non ancora configurato: imposta la variabile APP_PASSWORD su Railway."
-    elif err:
-        msg = "Password non corretta."
-    return HTMLResponse(LOGIN_HTML.replace("{{MSG}}", msg), headers=NO_CACHE)
-
-
-_fails = {"n": 0, "until": 0.0}
-
-
-@app.post("/login")
-def login(password: str = Form("")):
-    if time.time() < _fails["until"]:
-        time.sleep(1)
-        return RedirectResponse("/login?err=1", status_code=303)
-    if APP_PASSWORD and hmac.compare_digest(password.encode(), APP_PASSWORD.encode()):
-        _fails["n"] = 0
-        exp = str(int(time.time()) + SESSION_DAYS * 86400)
-        resp = RedirectResponse("/", status_code=303)
-        resp.set_cookie(COOKIE, f"{exp}.{_sign(exp)}", max_age=SESSION_DAYS * 86400,
-                        httponly=True, secure=True, samesite="lax")
-        return resp
-    _fails["n"] += 1
-    if _fails["n"] >= 5:
-        _fails["until"] = time.time() + 60
-        _fails["n"] = 0
-    time.sleep(0.5)
-    return RedirectResponse("/login?err=1", status_code=303)
+def login_page(request: Request):
+    u = getattr(request.state, "sess", None)
+    if u and u.get("stage") == "full":
+        return RedirectResponse("/", status_code=303)
+    return HTMLResponse(LOGIN_HTML, headers=NO_CACHE)
 
 
 @app.get("/logout")
-def logout():
+def logout(request: Request):
+    tok = request.cookies.get(auth.COOKIE)
+    if tok:
+        wrun(lambda db: db.exec("DELETE FROM app.sessions WHERE token_hash = %(h)s", {"h": auth.hash_token(tok)}))
     resp = RedirectResponse("/login", status_code=303)
-    resp.delete_cookie(COOKIE)
+    resp.delete_cookie(auth.COOKIE, path="/")
+    resp.delete_cookie(auth.ORIG_COOKIE, path="/")
     return resp
 
 
@@ -254,7 +239,7 @@ def manifest():
 
 @app.get("/sw.js")
 def sw():
-    return Response(SW_JS, media_type="text/javascript", headers=NO_CACHE)
+    return Response(SW_JS, media_type="text/javascript", headers={**NO_CACHE, "Service-Worker-Allowed": "/"})
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
