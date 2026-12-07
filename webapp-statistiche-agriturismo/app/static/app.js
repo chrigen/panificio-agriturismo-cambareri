@@ -79,6 +79,10 @@ const state = {
   menuSort: "incasso",
   fattSub: store.get("fattSub", "emesse"),
   emView: store.get("emView", "aziende"),
+  venView: store.get("venView", "prodotti"),
+  venPreset: "oggi",
+  venCustom: null,
+  venCat: null,
   riView: store.get("riView", "aziende"),
   fattPreset: store.get("fattPreset", "y" + new Date().getFullYear()),
   fattCustom: store.get("fattCustom", null),
@@ -90,7 +94,21 @@ function yearRange(y) {
   const t = new Date();
   return [`${y}-01-01`, y === t.getFullYear() ? iso(t) : `${y}-12-31`];
 }
+function venRange() {
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  const cy = t.getFullYear();
+  switch (state.venPreset) {
+    case "oggi": return [iso(t), iso(t)];
+    case "ieri": return [iso(addDays(t, -1)), iso(addDays(t, -1))];
+    case "7g": return [iso(addDays(t, -6)), iso(t)];
+    case "mese": return [iso(new Date(cy, t.getMonth(), 1)), iso(t)];
+    case "mesep": return [iso(new Date(cy, t.getMonth() - 1, 1)), iso(new Date(cy, t.getMonth(), 0))];
+    case "custom": return state.venCustom || [iso(t), iso(t)];
+    default: return yearRange(+String(state.venPreset).slice(1) || cy);
+  }
+}
 function period() {
+  if (state.tab === "vendite") return venRange();
   if (state.tab === "fatture") {
     if (state.fattPreset === "custom" && state.fattCustom) return state.fattCustom;
     const y = +String(state.fattPreset).slice(1) || new Date().getFullYear();
@@ -117,6 +135,7 @@ function renderPeriodBar() {
     return;
   }
   if (state.tab === "fatture") { renderYearBar(bar); return; }
+  if (state.tab === "vendite") { renderVenBar(bar); return; }
   const [dal, al] = period();
   bar.innerHTML = `<div class="chips">${PRESETS.map(([k, l]) => `<button class="chip ${state.preset === k ? "on" : ""}" data-p="${k}">${l}</button>`).join("")}</div>
     <div class="custom ${state.preset === "custom" ? "on" : ""}"><input type="date" id="cdal" value="${dal}"><input type="date" id="cal" value="${al}"><button id="cok">Vai</button></div>
@@ -154,7 +173,31 @@ function renderYearBar(bar) {
     state.fattCustom = x <= y ? [x, y] : [y, x]; store.set("fattCustom", state.fattCustom); show();
   };
 }
+function renderVenBar(bar) {
+  const cy = new Date().getFullYear();
+  const opts = [["oggi", "Oggi"], ["ieri", "Ieri"], ["7g", "7 giorni"], ["mese", "Questo mese"], ["mesep", "Mese scorso"], ["y" + cy, String(cy)], ["y" + (cy - 1), String(cy - 1)], ["custom", "Scegli…"]];
+  const [dal, al] = period();
+  const single = dal === al;
+  bar.innerHTML = `<div class="chips">${opts.map(([k, l]) => `<button class="chip ${state.venPreset === k ? "on" : ""}" data-v="${k}">${l}</button>`).join("")}</div>
+    <div class="custom ${state.venPreset === "custom" && !single ? "on" : ""}"><input type="date" id="cdal" value="${dal}"><input type="date" id="cal" value="${al}"><button id="cok">Vai</button></div>
+    ${single ? `<div class="date-nav"><button id="vprev" aria-label="Giorno prima">‹</button><div class="d">${esc(fmtDay(dal, { weekday: "long", year: true }))}<input type="date" id="vpick" value="${dal}" aria-label="Scegli il giorno"></div><button id="vnext" aria-label="Giorno dopo">›</button></div>`
+      : `<div class="range-label"><b>${esc(fmtRange(dal, al))}</b></div>`}`;
+  bar.querySelectorAll(".chip").forEach((b) => (b.onclick = () => {
+    state.venPreset = b.dataset.v;
+    if (state.venPreset === "custom") { state.venCustom = state.venCustom && state.venCustom[0] !== state.venCustom[1] ? state.venCustom : [iso(addDays(new Date(), -29)), iso(new Date())]; renderVenBar(bar); return; }
+    show();
+  }));
+  const ok = $("#cok");
+  if (ok) ok.onclick = () => { const x = $("#cdal").value, y = $("#cal").value; if (!x || !y) return; state.venPreset = "custom"; state.venCustom = x <= y ? [x, y] : [y, x]; show(); };
+  const setDay = (d) => { state.venPreset = "custom"; state.venCustom = [d, d]; show(); };
+  if (single) {
+    $("#vprev").onclick = () => setDay(iso(addDays(parse(dal), -1)));
+    $("#vnext").onclick = () => setDay(iso(addDays(parse(dal), 1)));
+    $("#vpick").onchange = (e) => { if (e.target.value) setDay(e.target.value); };
+  }
+}
 function periodLabel() {
+  if (state.tab === "vendite") { const [d, a] = period(); return d === a ? (state.venPreset === "oggi" ? "oggi" : "il " + fmtDay(d, { weekday: false, year: true })) : "nel periodo"; }
   if (state.tab === "fatture" && state.fattPreset !== "custom") return "nel " + String(state.fattPreset).slice(1);
   return "nel periodo scelto";
 }
@@ -788,6 +831,100 @@ async function openFornitore(id, nome) {
   }
 }
 
+
+// ------------------------------------------------------------ pagina: Vendite al banco
+async function viewVendite(v, alive) {
+  const [dal, al] = period();
+  const d = await api("vendite", { dal, al });
+  if (!alive()) return;
+  destroyCharts(); serieChart = null;
+  const k = d.kpi;
+  const cats = d.categorie.filter((c) => c.totale > 0 || c.qta > 0);
+  if (state.venCat && !cats.find((c) => c.k === state.venCat)) state.venCat = null;
+  v.innerHTML = `
+  <div class="card hero">
+    <div class="label">Venduto al banco ${esc(periodLabel())}, IVA inclusa</div>
+    <div class="big">${E(k.incasso)} ${k.incasso ? imp(k.netto) : ""}</div>
+    <div class="deltas"><span>${plural(k.conti, "conto", "conti")}</span><span>${N(k.coperti)} coperti</span><span>scontrino medio ${E(k.scontrino_medio)}</span>${k.coperti ? `<span>${E2(k.per_coperto)} a coperto</span>` : ""}</div>
+  </div>
+  ${k.conti ? `${sec(d.granularity === "hour" ? "Venduto per ora" : "Venduto nel tempo", { hour: "ora di chiusura del conto", day: "per giorno", week: "per settimana", month: "per mese" }[d.granularity])}
+  <div class="card"><div class="chart-box small"><canvas id="cVen"></canvas></div></div>` : `<div class="empty">Nessun conto in questo periodo.</div>`}
+
+  ${listSwitch("venView", [["prodotti", `Prodotti · ${N(d.prodotti.length)}`], ["conti", `Elenco conti · ${N(d.conti.length)}`]])}
+  <div id="vProd" ${state.venView === "conti" ? "hidden" : ""}>
+    <input class="search" id="vq" type="search" placeholder="Cerca un prodotto…" autocomplete="off">
+    <div class="chips" id="vcats" style="padding-top:0;margin-bottom:8px">${[[null, "Tutte", k.incasso], ...cats.map((c) => [c.k, c.k, c.totale])].map(([key, l, t]) => `<button class="chip ${state.venCat === key ? "on" : ""}" data-c="${esc(key ?? "")}">${esc(l)} · ${moneyTick(t || 0)}</button>`).join("")}</div>
+    <div class="card pad0" id="vlist"></div>
+    <p class="note">Tocca un prodotto per vedere in quali conti è stato venduto. <a href="#menu" id="toMenu">Analisi del menù</a>: matrice dei piatti e articoli mai venduti.</p>
+  </div>
+  <div id="vConti" ${state.venView === "conti" ? "" : "hidden"}>
+    <input class="search" id="vcq" type="search" placeholder="Tavolo, cliente o numero…" autocomplete="off">
+    <div class="card pad0" id="vclist"></div>
+  </div>`;
+
+  const renderProd = (limit) => {
+    const q = ($("#vq").value || "").trim().toLowerCase();
+    const rows = d.prodotti.filter((r) => (!state.venCat || r.categoria === state.venCat) && (!q || r.k.toLowerCase().includes(q)));
+    const max = Math.max(1, ...rows.map((r) => Math.abs(r.totale)));
+    $("#vlist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, limit).map((r) => `<div class="li click prod-row" data-p="${esc(r.k)}">
+      <div class="t">${esc(r.k)}</div>
+      <div class="s">${dec1.format(r.qta)} pz${r.prezzo_medio ? ` · ${E2(r.prezzo_medio)} cad.` : ""} · ${esc(r.categoria)}</div>
+      <div class="v">${E2(r.totale)}<small>${E2(r.netto)} imp.</small></div>
+      <div style="grid-column:1/-1;height:4px;background:var(--heat-0);border-radius:2px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${(Math.abs(r.totale) / max * 100).toFixed(1)}%;background:var(--series-1)"></div></div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="vmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessun prodotto</div>`;
+    const m = $("#vmore");
+    if (m) m.onclick = () => renderProd(5000);
+  };
+  const renderConti = (limit) => {
+    const q = ($("#vcq").value || "").trim().toLowerCase();
+    const rows = d.conti.filter((r) => !q || (r.cliente || "").toLowerCase().includes(q) || String(r.num) === q);
+    $("#vclist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, limit).map((r) => `<div class="li click" data-doc="${r.iddoc}">
+      <div class="t">${esc(r.cliente || "Senza nome")}${r.canale === "Eventi" ? '<span class="tag">evento</span>' : ""}</div>
+      <div class="s">${dal === al ? "" : esc(fmtDay(r.giorno, { weekday: "short" })) + " · "}${r.ts ? hhmm(r.ts) : "senza orario"} · ${esc(r.pagamento)}${r.coperti ? ` · ${N(r.coperti)} cop.` : ""} · n. ${esc(r.num)}</div>
+      <div class="v">${E2(r.tot)}<small>${E2(r.netto)} imp.</small></div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="vcmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessun conto</div>`;
+    const m = $("#vcmore");
+    if (m) m.onclick = () => renderConti(10000);
+  };
+  renderProd(30); renderConti(30);
+  $("#vq").oninput = () => renderProd(30);
+  $("#vcq").oninput = () => renderConti(30);
+  v.querySelectorAll("#vcats .chip").forEach((b) => (b.onclick = () => { state.venCat = b.dataset.c || null; v.querySelectorAll("#vcats .chip").forEach((x) => x.classList.toggle("on", x === b)); renderProd(30); }));
+  bindListSwitch(v, "venView", { prodotti: "#vProd", conti: "#vConti" });
+  $("#toMenu").onclick = (e) => { e.preventDefault(); go("menu"); };
+  v.querySelectorAll("#vlist").forEach((el) => (el.onclick = (e) => { const row = e.target.closest(".prod-row"); if (row) openProdotto(row.dataset.p, dal, al); }));
+
+  if (k.conti) {
+    const g = d.granularity;
+    const labels = d.serie.map((r) => {
+      if (g === "hour") return String(r.b).padStart(2, "0");
+      const x = parse(r.b);
+      return g === "month" ? `${MESI[x.getMonth()]} ${String(x.getFullYear()).slice(2)}` : `${x.getDate()}/${x.getMonth() + 1}`;
+    });
+    chart($("#cVen"), {
+      type: "bar",
+      data: { labels, datasets: [{ label: "Venduto", data: d.serie.map((r) => r.totale), backgroundColor: css("--series-1"), borderRadius: 4, maxBarThickness: 26 }] },
+      options: { maintainAspectRatio: false, scales: { y: { ...gridY, beginAtZero: true, ticks: { ...gridY.ticks, callback: moneyTick } }, x: noGridX },
+        plugins: { tooltip: { callbacks: {
+          title: (it) => { const r = d.serie[it[0].dataIndex]; return g === "hour" ? `ore ${String(r.b).padStart(2, "0")}:00` : g === "month" ? parse(r.b).toLocaleDateString("it-IT", { month: "long", year: "numeric" }) : g === "week" ? `settimana dal ${fmtDay(r.b, { weekday: false })}` : fmtDay(r.b, { weekday: "long" }); },
+          label: (c) => { const r = d.serie[c.dataIndex]; return [` ${E(r.totale)} (${E(r.netto)} imp.)`, ` ${plural(r.conti, "conto", "conti")}`]; },
+        } } } },
+    });
+  }
+}
+async function openProdotto(nome, dal, al) {
+  openSheet(`<div class="empty">Carico i conti…</div>`);
+  try {
+    const rows = await api("vendite/prodotto", { nome, dal, al });
+    const q = rows.reduce((s, r) => s + r.qta, 0), t = rows.reduce((s, r) => s + r.importo, 0);
+    openSheet(`<h3>${esc(nome)}</h3>
+      <div class="meta">${esc(fmtRange(dal, al))} · ${dec1.format(q)} pz in ${plural(rows.length, "conto", "conti")} · <b>${E2(t)}</b> IVA inclusa</div>
+      <table>${rows.map((r) => `<tr data-doc="${r.iddoc}" style="cursor:pointer"><td>${esc(r.cliente || "Senza nome")}<br><small style="color:var(--text-3)">${esc(fmtDay(r.giorno, { year: dal.slice(0, 4) !== al.slice(0, 4) }))}${r.ts ? " · " + hhmm(r.ts) : ""} · n. ${esc(r.num)}</small></td>
+        <td class="n">${dec1.format(r.qta)} pz</td><td class="n">${E2(r.importo)}</td></tr>`).join("")}</table>
+      <p class="note">Tocca un conto per aprirlo.</p>`);
+  } catch (err) {
+    openSheet(`<div class="err">${esc(err.message)}</div>`);
+  }
+}
+
 // ------------------------------------------------------------ pagina: Grafici
 const YEAR_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
 const yearColor = (y) => YEAR_COLORS[((y - 2019) % 8 + 8) % 8];
@@ -967,13 +1104,13 @@ async function checkVersion() {
 }
 
 // ------------------------------------------------------------ navigazione
-const VIEWS = { oggi: ["Oggi", viewOggi], andamento: ["Andamento", viewAndamento], grafici: ["Grafici", viewGrafici], menu: ["Menù", viewMenu], fatture: ["Fatture", viewFatture], altro: ["Altro", viewAltro] };
+const VIEWS = { oggi: ["Oggi", viewOggi], andamento: ["Andamento", viewAndamento], grafici: ["Grafici", viewGrafici], vendite: ["Vendite", viewVendite], menu: ["Analisi del menù", viewMenu], fatture: ["Fatture", viewFatture], altro: ["Altro", viewAltro] };
 let seq = 0;
 async function show() {
   const my = ++seq;
   const [title, fn] = VIEWS[state.tab];
   $("#title").textContent = title;
-  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === state.tab));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === (state.tab === "menu" ? "vendite" : state.tab)));
   renderPeriodBar();
   const v = $("#view");
   v.classList.add("loading");

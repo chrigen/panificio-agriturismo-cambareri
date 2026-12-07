@@ -599,3 +599,39 @@ def ricevute_fornitore(db, key):
 def primo_anno(db):
     r = db.one("SELECT LEAST((SELECT min(datadoc) FROM easyfatt.tagyo), (SELECT min(data) FROM easyfatt.tdoctestate)) AS d", {})
     return r["d"].year if r and r["d"] else None
+
+
+# ---------------------------------------------------------------- vendite al banco (sezione Vendite)
+
+def vendite(db, dal, al):
+    p = {"dal": dal, "al": al}
+    k = kpi(db, dal, al)
+    days = (al - dal).days + 1
+    if days == 1:
+        g, serie = "hour", db.all(with_(DOCS, sel()) + """
+        SELECT extract(hour FROM ts)::int AS b, sum(tot) AS totale, sum(netto) AS netto, count(*) AS conti
+        FROM sel WHERE ts IS NOT NULL GROUP BY 1 ORDER BY 1""", p)
+    else:
+        g = "day" if days <= 62 else ("week" if days <= 190 else "month")
+        serie = db.all(with_(DOCS, sel()) + f"""
+        , b AS (SELECT DISTINCT date_trunc('{g}', d)::date AS b FROM generate_series(%(dal)s::date, %(al)s::date, '1 day') d)
+        SELECT b.b, COALESCE(sum(s.tot), 0) AS totale, COALESCE(sum(s.netto), 0) AS netto, count(s.iddoc) AS conti
+        FROM b LEFT JOIN sel s ON date_trunc('{g}', s.giorno)::date = b.b GROUP BY 1 ORDER BY 1""", p)
+    prodotti = db.all(with_(DOCS, sel(), RIGHE) + """
+    SELECT piatto AS k, min(categoria) AS categoria, sum(qta) AS qta, sum(importo) AS totale, sum(netto_riga) AS netto,
+           count(DISTINCT iddoc) AS conti, CASE WHEN sum(qta) > 0 THEN sum(importo) / sum(qta) END AS prezzo_medio
+    FROM righe GROUP BY piatto HAVING sum(qta) <> 0 OR sum(importo) <> 0 ORDER BY totale DESC NULLS LAST LIMIT 1500""", p)
+    categorie = db.all(with_(DOCS, sel(), RIGHE) + """
+    SELECT categoria AS k, sum(qta) AS qta, sum(importo) AS totale, sum(netto_riga) AS netto
+    FROM righe GROUP BY 1 ORDER BY 3 DESC""", p)
+    elenco = conti(db, dal, al, limit=3000)
+    return {"dal": dal, "al": al, "kpi": k, "granularity": g, "serie": serie, "prodotti": prodotti,
+            "categorie": categorie, "conti": elenco}
+
+
+def vendite_prodotto(db, dal, al, nome):
+    """Conti del periodo in cui compare un prodotto."""
+    return db.all(with_(DOCS, sel(), RIGHE, COPERTI) + """
+    , x AS (SELECT iddoc, sum(qta) AS qta, sum(importo) AS importo FROM righe WHERE piatto = %(nome)s GROUP BY iddoc)
+    SELECT s.iddoc, s.num, s.giorno, s.ts, s.cliente, s.pagamento, s.tot, s.netto, x.qta, x.importo
+    FROM x JOIN sel s USING (iddoc) ORDER BY s.giorno DESC, s.ts DESC NULLS LAST LIMIT 1000""", {**{"dal": dal, "al": al}, "nome": nome})

@@ -56,6 +56,7 @@ def _selftest():
             ("fatture_clienti", lambda db: [(r["k"], r["fatture"], round(r["totale"])) for r in Q.fatture(db, dt.date(today.year, 1, 1), today)["clienti"][:12]]),
             ("fornitori_storico", lambda db: [(f["k"], f["idanagr"], (lambda h: (len(h["registrate"]), len(h["sdi"]), [(a["anno"], round(a["sdi"]), round(a["registrate"])) for a in h["anni"]]))(Q.fornitore(db, f["idanagr"], f["k"]))) for f in Q.costi(db, dt.date(today.year, 1, 1), today)["fornitori"][:4]]),
             ("ricevute_anno", lambda db: (lambda r: {"cur": r["cur"], "top": [(f["k"], f["fatture"], round(f["totale"]), f["senza_imponibile"]) for f in r["fornitori"][:8]]})(Q.ricevute(db, dt.date(today.year, 1, 1), today))),
+            ("vendite_oggi", lambda db: (lambda v: {"kpi": {k: v["kpi"][k] for k in ("conti", "incasso", "netto", "coperti")}, "top": [(r["k"], r["qta"], round(r["totale"], 2)) for r in v["prodotti"][:10]], "conti": len(v["conti"])})(Q.vendite(db, Q.ultimo_giorno_con_vendite(db, today), Q.ultimo_giorno_con_vendite(db, today)))),
             ("fatture_scartate", lambda db: len(Q.fatture(db, dt.date(today.year, 1, 1), today)["scartate"])),
             ("kpi_nov", lambda db: Q.kpi_with_prev(db, *nov)),
             ("serie_nov", lambda db: [(p["b"], round(p["incasso"]), p["coperti"]) for p in Q.series(db, *nov)["points"]][:31]),
@@ -380,6 +381,19 @@ def api_ricevute(dal: str = None, al: str = None):
 def api_ricevute_fornitore(key: str):
     key = key.strip()[:200]
     return js(cached(f"ricforn:{key}", lambda: run(Q.ricevute_fornitore, key)))
+
+
+@app.get("/api/vendite")
+def api_vendite(dal: str = None, al: str = None):
+    d, a = _range(dal, al)
+    return js(cached(f"vendite:{d}:{a}", lambda: run(Q.vendite, d, a)))
+
+
+@app.get("/api/vendite/prodotto")
+def api_vendite_prodotto(nome: str, dal: str = None, al: str = None):
+    d, a = _range(dal, al)
+    nome = nome[:300]
+    return js(cached(f"vprod:{d}:{a}:{nome}", lambda: run(Q.vendite_prodotto, d, a, nome)))
 
 
 @app.get("/api/grafici")
