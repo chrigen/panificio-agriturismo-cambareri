@@ -421,7 +421,8 @@ def grafici(db, oggi):
 
 FE = r"""
 fe_all AS (
-  SELECT DISTINCT ON (upper(numdoc), extract(year FROM datadoc))
+  SELECT DISTINCT ON (upper(btrim(numdoc)), extract(year FROM datadoc),
+                     COALESCE(NULLIF(btrim(codicefiscale), ''), upper(regexp_replace(btrim(COALESCE(nome, '')), '\s+', ' ', 'g'))))
          idagyo, upper(btrim(numdoc)) AS numdoc, datadoc, tipodocfe,
          regexp_replace(btrim(COALESCE(nome, 'Senza nome')), '\s+', ' ', 'g') AS nome,
          NULLIF(btrim(codicefiscale), '') AS piva,
@@ -429,7 +430,9 @@ fe_all AS (
          stato, descstato, dataorastato
   FROM easyfatt.tagyo
   WHERE acq = 0 AND numdoc ~* '/A$' AND datadoc IS NOT NULL
-  ORDER BY upper(numdoc), extract(year FROM datadoc), (stato = 'SCARTATO'), dataorastato DESC NULLS LAST
+  ORDER BY upper(btrim(numdoc)), extract(year FROM datadoc),
+           COALESCE(NULLIF(btrim(codicefiscale), ''), upper(regexp_replace(btrim(COALESCE(nome, '')), '\s+', ' ', 'g'))),
+           (stato = 'SCARTATO'), dataorastato DESC NULLS LAST
 ),
 fe AS (
   SELECT *, COALESCE(piva, upper(nome)) AS cliente_key,

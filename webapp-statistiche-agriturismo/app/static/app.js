@@ -554,7 +554,7 @@ async function viewFatture(v, alive) {
 
   ${d.scartate.length ? `${sec("Scartate dallo SdI, da reinviare", `${d.scartate.length}`)}
   <div class="card pad0"><div class="list">${d.scartate.map((r) => `<div class="li"><div class="t">${esc(r.numdoc)} · ${esc(r.nome || "")}</div><div class="s">${esc(fmtDay(r.datadoc, { weekday: false, year: true }))} · ${esc(r.descstato || "scartata")}</div><div class="v">${E2(r.totale)}</div></div>`).join("")}</div></div>
-  <p class="note">Sono le fatture dell'ultimo anno per cui nel registro c'è solo l'invio scartato. Se le avete già reinviate con un altro numero, ignoratele.</p>` : ""}
+  <p class="note">Fatture dell'ultimo anno che nel registro risultano solo scartate (per quel numero e quel cliente). Attenzione a quelle scartate per "fattura duplicata": il numero era già stato usato per un altro cliente, quindi vanno riemesse con un numero nuovo. Se lo avete già fatto, ignoratele.</p>` : ""}
   ${c.stimato ? `<p class="note">* Per le fatture più vecchie il registro SdI non riporta l'imponibile: lo stimo togliendo l'IVA al 10%.</p>` : ""}
   <p class="note">Fonte: registro delle fatture elettroniche inviate allo SdI (serie /A). Per ogni numero conta l'ultimo invio valido; le scartate non sono sommate.</p>`;
 
