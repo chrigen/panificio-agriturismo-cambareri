@@ -22,6 +22,8 @@ const parse = (s) => { const [y, m, d] = s.slice(0, 10).split("-").map(Number); 
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const fmtDay = (s, opt = {}) => parse(s).toLocaleDateString("it-IT", { weekday: opt.weekday === false ? undefined : (opt.weekday ?? "short"), day: "numeric", month: "short", year: opt.year ? "numeric" : undefined });
 const fmtRange = (a, b) => (a === b ? fmtDay(a, { year: true }) : `${fmtDay(a, { weekday: false })} – ${fmtDay(b, { weekday: false, year: true })}`);
+const imp = (v) => (v == null ? "" : `<small class="imp">${E(v)} imp.</small>`);
+const imp2 = (v) => (v == null ? "" : `<small class="imp">${E2(v)} imp.</small>`);
 const plural = (n, one, many) => `${N(n)} ${n === 1 ? one : many}`;
 const hhmm = (ts) => (ts ? ts.slice(11, 16) : "");
 
@@ -156,7 +158,8 @@ function hbars(rows, { name = "k", val = "incasso", prev = "prev_incasso", fmt =
     const w = Math.max(0, (r[val] || 0) / max * 100);
     const pv = prev && r[prev] ? `<span class="bar-prev" style="left:calc(${(r[prev] / max * 100).toFixed(2)}% - 1px)" title="anno prima: ${esc(fmt(r[prev]))}"></span>` : "";
     const share = tot ? pct0.format((r[val] || 0) / tot) : "";
-    const extra = meta ? meta(r) : `<span>${share} del totale</span>${prev ? `<span>${delta(r[val], r[prev], { label: "vs anno prima" })}</span>` : ""}`;
+    const impTxt = r.netto != null && val !== "netto" && fmt === E ? `<span>${E(r.netto)} imp.</span>` : "";
+    const extra = impTxt + (meta ? meta(r) : `<span>${share} del totale</span>${prev ? `<span>${delta(r[val], r[prev], { label: "vs anno prima" })}</span>` : ""}`);
     return `<div class="bar-row ${click ? "click" : ""}" data-i="${i}">
       <div class="bar-name">${esc(r[name])}</div><div class="bar-val">${fmt(r[val])}</div>
       <div class="bar-track"><span class="bar-fill" style="width:${w.toFixed(2)}%"></span>${pv}</div>
@@ -171,7 +174,7 @@ function contiList(rows, { limit = 30 } = {}) {
   const item = (r) => `<div class="li click" data-doc="${r.iddoc}">
       <div class="t">${esc(r.cliente || "Senza nome")}${r.canale === "Eventi" ? '<span class="tag">evento</span>' : ""}${r.saldato === 0 && r.dasaldare > 0 ? '<span class="tag warn">da saldare</span>' : ""}</div>
       <div class="s">${r.ts ? hhmm(r.ts) + " · " : ""}${esc(r.pagamento)}${r.coperti ? ` · ${N(r.coperti)} coperti` : ""} · n. ${esc(r.num)}</div>
-      <div class="v">${E2(r.tot)}</div></div>`;
+      <div class="v">${E2(r.tot)}${r.netto != null ? `<small>${E2(r.netto)} imp.</small>` : ""}</div></div>`;
   setTimeout(() => {
     const box = document.getElementById(id);
     if (!box) return;
@@ -194,7 +197,7 @@ async function openConto(id) {
     openSheet(`<h3>${esc(h.cliente || "Conto")}</h3>
       <div class="meta">${esc(fmtDay(h.giorno, { weekday: "long", year: true }))}${h.ts ? " · " + hhmm(h.ts) : ""} · ${esc(h.servizio)} · n. ${esc(h.num)}<br>${esc(h.pagamento)}${h.saldato === 0 && h.dasaldare > 0 ? ` · <b>da saldare ${E2(h.dasaldare)}</b>` : ""}</div>
       <table>${righe.map((r) => `<tr><td>${esc(r.piatto)}</td><td class="n">${r.qta ? dec1.format(r.qta) + " ×" : ""}</td><td class="n">${E2(r.importo)}</td></tr>`).join("")}
-      <tr class="tot"><td>Totale conto</td><td></td><td class="n">${E2(h.tot)}</td></tr></table>
+      <tr class="tot"><td>Totale conto, IVA inclusa</td><td></td><td class="n">${E2(h.tot)}<br><small style="color:var(--text-3);font-weight:500">${E2(h.netto)} imp.</small></td></tr></table>
       ${Math.abs(sum - h.tot) > 0.05 ? `<p class="note">Le righe sommano ${E2(sum)}: la differenza è uno sconto o un arrotondamento fatto sul conto.</p>` : ""}`);
   } catch (err) {
     openSheet(`<div class="err">${esc(err.message)}</div>`);
@@ -220,8 +223,8 @@ async function viewOggi(v, alive) {
   const nothing = !k.conti;
   v.innerHTML = `
   <div class="card hero">
-    <div class="label">Incasso della giornata</div>
-    <div class="big">${E(k.incasso)}</div>
+    <div class="label">Incasso della giornata, IVA inclusa</div>
+    <div class="big">${E(k.incasso)} ${k.incasso ? imp(k.netto) : ""}</div>
     <div class="deltas">
       ${nothing ? "<span>Nessun conto registrato in questo giorno.</span>" : ""}
       ${!nothing && d.giorno === iso(new Date()) ? "<span><b>Giornata in corso</b>: i confronti sono con giornate intere.</span>" : ""}
@@ -244,8 +247,8 @@ async function viewOggi(v, alive) {
 
   ${sec("Il mese e l'anno", "rispetto allo stesso periodo dell'anno prima")}
   <div class="tiles">
-    ${tile(`Da inizio ${MESI[parse(d.giorno).getMonth()]}`, E(d.mtd.incasso), delta(d.mtd.incasso, d.mtd_prev.incasso, { money: true }))}
-    ${tile(`Da inizio ${parse(d.giorno).getFullYear()}`, E(d.ytd.incasso), delta(d.ytd.incasso, d.ytd_prev.incasso, { money: true }))}
+    ${tile(`Da inizio ${MESI[parse(d.giorno).getMonth()]}`, E(d.mtd.incasso) + imp(d.mtd.netto), delta(d.mtd.incasso, d.mtd_prev.incasso, { money: true }))}
+    ${tile(`Da inizio ${parse(d.giorno).getFullYear()}`, E(d.ytd.incasso) + imp(d.ytd.netto), delta(d.ytd.incasso, d.ytd_prev.incasso, { money: true }))}
     ${tile("Coperti del mese", N(d.mtd.coperti), delta(d.mtd.coperti, d.mtd_prev.coperti))}
     ${tile("Coperti dell'anno", N(d.ytd.coperti), delta(d.ytd.coperti, d.ytd_prev.coperti))}
   </div>
@@ -285,8 +288,8 @@ async function viewAndamento(v, alive) {
   const vs = (a, b, o) => delta(a, b, o);
   v.innerHTML = `
   <div class="card hero">
-    <div class="label">Incasso del periodo</div>
-    <div class="big">${E(c.incasso)}</div>
+    <div class="label">Incasso del periodo, IVA inclusa</div>
+    <div class="big">${E(c.incasso)} ${imp(c.netto)}</div>
     <div class="deltas"><span>${vs(c.incasso, p.incasso, { money: true })} vs anno prima</span><span>${E(p.incasso)} l'anno prima</span></div>
   </div>
   <div class="tiles four">
@@ -297,7 +300,7 @@ async function viewAndamento(v, alive) {
     ${tile("Media al giorno", E(c.media_giorno), vs(c.media_giorno, p.media_giorno))}
     ${tile("Giorni con vendite", N(c.giorni), `${N(p.giorni)} l'anno prima`)}
     ${tile("Pizze", N(c.pizze), vs(c.pizze, p.pizze))}
-    ${tile("Incasso netto IVA", E(c.netto), vs(c.netto, p.netto))}
+    ${tile("Imponibile", E(c.netto), vs(c.netto, p.netto))}
   </div>
 
   ${sec("Andamento", { day: "per giorno", week: "per settimana", month: "per mese" }[d.serie.granularity])}
@@ -323,7 +326,7 @@ async function viewAndamento(v, alive) {
   <div class="card">${hbars(d.pagamenti, { meta: (r) => `<span>${plural(r.conti, "conto", "conti")}</span><span>${delta(r.incasso, r.prev_incasso, { label: "vs anno prima" })}</span>` })}${prevLegend}</div>
 
   ${sec("Giornate migliori")}
-  <div class="card pad0"><div class="list">${d.top_giorni.map((r) => `<div class="li click" data-day="${r.giorno}"><div class="t">${esc(fmtDay(r.giorno, { weekday: "long", year: true }))}</div><div class="s">${N(r.coperti)} coperti · ${N(r.conti)} conti</div><div class="v">${E(r.incasso)}</div></div>`).join("") || '<div class="empty">Nessun dato</div>'}</div></div>`;
+  <div class="card pad0"><div class="list">${d.top_giorni.map((r) => `<div class="li click" data-day="${r.giorno}"><div class="t">${esc(fmtDay(r.giorno, { weekday: "long", year: true }))}</div><div class="s">${N(r.coperti)} coperti · ${N(r.conti)} conti</div><div class="v">${E(r.incasso)}<small>${E(r.netto)} imp.</small></div></div>`).join("") || '<div class="empty">Nessun dato</div>'}</div></div>`;
 
   v.querySelectorAll("[data-day]").forEach((el) => (el.onclick = () => { state.giorno = el.dataset.day; go("oggi"); }));
   v.querySelectorAll("#metric button").forEach((b) => (b.onclick = () => { state.metric = b.dataset.m; v.querySelectorAll("#metric button").forEach((x) => x.classList.toggle("on", x === b)); drawSerie(d.serie); }));
@@ -471,24 +474,24 @@ async function viewCosti(v, alive, inFatture = false) {
   v.innerHTML = `
   ${inFatture ? fattSubnav() : ""}
   <div class="card hero">
-    <div class="label">Fatture fornitori registrate (imponibile)</div>
-    <div class="big">${E(d.cur.netto)}</div>
-    <div class="deltas"><span>${delta(d.cur.netto, d.prev.netto, { invert: true, money: true })} vs anno prima</span><span>${N(d.cur.fatture)} fatture</span></div>
+    <div class="label">Fatture fornitori registrate, IVA inclusa</div>
+    <div class="big">${E(d.cur.tot)} ${imp(d.cur.netto)}</div>
+    <div class="deltas"><span>${delta(d.cur.tot, d.prev.tot, { invert: true, money: true })} vs anno prima</span><span>${N(d.cur.fatture)} fatture</span></div>
   </div>
   <div class="tiles">
-    ${tile("Incassi netti IVA", E(d.incassi_netto), "vendite al banco")}
-    ${tile("Costi su incassi", ratio == null ? "—" : pct0.format(ratio), "fatture ÷ incassi netti")}
-    ${tile("Differenza indicativa", E(d.incassi_netto - d.cur.netto), "incassi − fatture")}
-    ${tile("Fatture con IVA", E(d.cur.tot), delta(d.cur.tot, d.prev.tot, { invert: true }))}
+    ${tile("Incassi al banco", `${E(d.incassi_tot)}`, `${E(d.incassi_netto)} imponibile`)}
+    ${tile("Costi su incassi", ratio == null ? "—" : pct0.format(ratio), "calcolato sugli imponibili")}
+    ${tile("Differenza indicativa", E(d.incassi_tot - d.cur.tot), `${E(d.incassi_netto - d.cur.netto)} imponibile`)}
+    ${tile("Fatture registrate", N(d.cur.fatture), delta(d.cur.fatture, d.prev.fatture, { invert: true }))}
   </div>
   <p class="note">Conta solo le fatture registrate in Easyfatt: stipendi, contributi, F24 e spese non registrate non ci sono. La differenza è un'indicazione, non un bilancio.</p>
 
-  ${sec("Incassi e costi per mese", "ultimi 12 mesi, senza IVA")}
+  ${sec("Incassi e costi per mese", "ultimi 12 mesi, IVA inclusa")}
   <div class="card"><div class="chart-box"><canvas id="cMesi"></canvas></div>
-    <div class="legend"><span><i class="box" style="background:var(--series-1)"></i>incassi netti</span><span><i class="box" style="background:var(--series-2)"></i>fatture fornitori</span></div></div>
+    <div class="legend"><span><i class="box" style="background:var(--series-1)"></i>incassi al banco</span><span><i class="box" style="background:var(--series-2)"></i>fatture fornitori</span></div></div>
 
   ${sec("Fornitori", `${d.fornitori.length} nel periodo · tocca per lo storico`)}
-  <div class="card" id="fornbars">${hbars(d.fornitori.slice(0, 15), { click: true, val: "netto", prev: "prev_netto", meta: (r) => `<span>${N(r.fatture)} fatture</span><span>${delta(r.netto, r.prev_netto, { invert: true, label: "vs anno prima" })}</span>` })}${prevLegend}</div>
+  <div class="card" id="fornbars">${hbars(d.fornitori.slice(0, 15), { click: true, val: "tot", prev: "prev_tot", meta: (r) => `<span>${N(r.fatture)} fatture</span><span>${delta(r.tot, r.prev_tot, { invert: true, label: "vs anno prima" })}</span>` })}${prevLegend}</div>
 
   ${sec("Fatture non saldate",  d.da_pagare.length ? E(d.da_pagare.reduce((s, r) => s + r.dasaldare, 0)) : "")}
   <div class="card pad0"><div class="list">${d.da_pagare.map((r) => `<div class="li click forn-row" data-forn="${r.idanagr ?? ""}" data-fnome="${esc(r.fornitore)}"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.dasaldare)}</div></div>`).join("") || '<div class="empty">Nessuna fattura del periodo risulta da saldare in Easyfatt</div>'}</div></div>
@@ -501,12 +504,12 @@ async function viewCosti(v, alive, inFatture = false) {
   chart($("#cMesi"), {
     type: "bar",
     data: { labels: d.mesi.map((r) => { const x = parse(r.mese); return `${MESI[x.getMonth()]} ${String(x.getFullYear()).slice(2)}`; }), datasets: [
-      { label: "Incassi netti", data: d.mesi.map((r) => r.incassi_netto), backgroundColor: css("--series-1"), borderRadius: 4, maxBarThickness: 22 },
-      { label: "Fatture fornitori", data: d.mesi.map((r) => r.costi_netto), backgroundColor: css("--series-2"), borderRadius: 4, maxBarThickness: 22 },
+      { label: "Incassi al banco", data: d.mesi.map((r) => r.incassi_tot), backgroundColor: css("--series-1"), borderRadius: 4, maxBarThickness: 22 },
+      { label: "Fatture fornitori", data: d.mesi.map((r) => r.costi_tot), backgroundColor: css("--series-2"), borderRadius: 4, maxBarThickness: 22 },
     ] },
     options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false }, datasets: { bar: { categoryPercentage: .7, barPercentage: .9 } },
       scales: { y: { ...gridY, ticks: { ...gridY.ticks, callback: moneyTick } }, x: noGridX },
-      plugins: { tooltip: { callbacks: { label: (c) => ` ${c.dataset.label}: ${E(c.raw)}`, footer: (it) => { const a = it[0]?.raw || 0, b = it[1]?.raw || 0; return a ? `Fatture = ${pct0.format(b / a)} degli incassi` : ""; } } } } },
+      plugins: { tooltip: { callbacks: { label: (c) => { const r = d.mesi[c.dataIndex]; const n = c.datasetIndex === 0 ? r.incassi_netto : r.costi_netto; return ` ${c.dataset.label}: ${E(c.raw)} (${E(n)} imp.)`; }, footer: (it) => { const r = d.mesi[it[0].dataIndex]; return r.incassi_netto ? `Costi = ${pct0.format(r.costi_netto / r.incassi_netto)} degli incassi (imponibili)` : ""; } } } } },
   });
 }
 
@@ -525,13 +528,13 @@ async function viewFatture(v, alive) {
   ${fattSubnav()}
   <div class="card hero">
     <div class="label">Fatturato emesso (serie /A), IVA inclusa</div>
-    <div class="big">${E(c.totale)}</div>
-    <div class="deltas"><span>${delta(c.totale, p.totale, { money: true })} vs anno prima</span><span>${E(c.imponibile)} imponibile${c.stimato ? "*" : ""}</span></div>
+    <div class="big">${E(c.totale)} <small class="imp">${E(c.imponibile)} imp.${c.stimato ? "*" : ""}</small></div>
+    <div class="deltas"><span>${delta(c.totale, p.totale, { money: true })} vs anno prima</span></div>
   </div>
   <div class="tiles">
     ${tile("Fatture", N(c.fatture), delta(c.fatture, p.fatture))}
     ${tile("Clienti", N(c.clienti), `${N(p.clienti)} l'anno prima`)}
-    ${tile("Fattura media", E(media), delta(media, pmedia))}
+    ${tile("Fattura media", E(media), delta(media, pmedia, { label: "IVA inclusa" }))}
     ${tile("Note di credito", N(c.note), c.note ? "nel periodo" : "nessuna")}
   </div>
 
@@ -548,7 +551,7 @@ async function viewFatture(v, alive) {
   <p class="note">Le ditte sono raggruppate per partita IVA (o codice fiscale), quindi lo stesso cliente scritto in modi diversi conta una volta sola. Tocca una ditta per vedere tutte le sue fatture, anno per anno.</p>
 
   ${d.persi.length ? `${sec("Clienti dell'anno prima, non ancora tornati", `${d.persi.length}`)}
-  <div class="card pad0"><div class="list">${d.persi.map((r) => `<div class="li click client-row" data-key="${esc(r.key)}"><div class="t">${esc(r.k)}</div><div class="s">${N(r.fatture)} fatture · ultima ${esc(fmtDay(r.ultima, { weekday: false, year: true }))}</div><div class="v">${E(r.totale)}<small>anno prima</small></div></div>`).join("")}</div></div>` : ""}
+  <div class="card pad0"><div class="list">${d.persi.map((r) => `<div class="li click client-row" data-key="${esc(r.key)}"><div class="t">${esc(r.k)}</div><div class="s">${N(r.fatture)} fatture · ultima ${esc(fmtDay(r.ultima, { weekday: false, year: true }))}</div><div class="v">${E(r.totale)}<small>${E(r.imponibile)} imp. · anno prima</small></div></div>`).join("")}</div></div>` : ""}
 
   ${sec("Fatture del periodo", `${N(d.elenco.length)}`)}
   <div class="card pad0" id="flist"></div>
@@ -569,7 +572,7 @@ async function viewFatture(v, alive) {
       <div class="li click client-row" data-key="${esc(r.key)}">
         <div class="t"><span class="rank">${i + 1}</span>${esc(r.k)}</div>
         <div class="s">${N(r.fatture)} ${r.fatture === 1 ? "fattura" : "fatture"} · ${pct0.format(r.totale / tot)} del totale · ${r.prev_totale ? delta(r.totale, r.prev_totale, { label: "vs anno prima" }) : "nuovo cliente"}</div>
-        <div class="v">${E(r.totale)}<small>ultima ${esc(fmtDay(r.ultima, { weekday: false }))}</small></div>
+        <div class="v">${E(r.totale)}<small>${E(r.imponibile)} imp. · ultima ${esc(fmtDay(r.ultima, { weekday: false }))}</small></div>
         <div style="grid-column:1/-1;height:4px;background:var(--heat-0);border-radius:2px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${(r.totale / max * 100).toFixed(1)}%;background:var(--series-1)"></div></div>
       </div>`).join("")}</div>${rows.length > 25 && !state.clientAll ? `<button class="more" id="cmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessuna ditta trovata</div>`;
     const m = $("#cmore");
@@ -619,8 +622,8 @@ async function openCliente(key) {
       <div class="meta">${f[0].piva ? `P.IVA / CF ${esc(f[0].piva)} · ` : ""}${N(f.length)} documenti dal ${esc(fmtDay(f[f.length - 1].datadoc, { weekday: false, year: true }))} · in tutto <b>${E(tot)}</b></div>
       <div class="minibars">${d.anni.map((a) => `<div style="height:${Math.max(2, a.totale / max * 100)}%"><b>${moneyTick(a.totale)}</b><span>${a.anno}</span></div>`).join("")}</div>
       <div style="height:22px"></div>
-      <table>${f.map((r) => `<tr><td>n. ${esc(r.numdoc)}<br><small style="color:var(--text-3)">${esc(fmtDay(r.datadoc, { year: true }))}${r.tipo !== "Fattura" ? " · nota di credito" : ""}</small></td><td class="n">${E2(r.totale)}</td></tr>`).join("")}
-      <tr class="tot"><td>Totale</td><td class="n">${E2(tot)}</td></tr></table>`);
+      <table>${f.map((r) => `<tr><td>n. ${esc(r.numdoc)}<br><small style="color:var(--text-3)">${esc(fmtDay(r.datadoc, { year: true }))}${r.tipo !== "Fattura" ? " · nota di credito" : ""}</small></td><td class="n">${E2(r.totale)}<br><small style="color:var(--text-3)">${E2(r.imponibile)} imp.${r.imponibile_stimato ? "*" : ""}</small></td></tr>`).join("")}
+      <tr class="tot"><td>Totale IVA inclusa</td><td class="n">${E2(tot)}<br><small style="color:var(--text-3);font-weight:500">${E2(f.reduce((s, r) => s + r.imponibile, 0))} imp.</small></td></tr></table>`);
   } catch (err) {
     openSheet(`<div class="err">${esc(err.message)}</div>`);
   }
@@ -754,7 +757,7 @@ async function viewAltro(v, alive) {
   <div class="card pad0" id="qres"><div class="empty">Scrivi per cercare, oppure lascia vuoto e premi invio per vedere tutti i conti del periodo.</div></div>
 
   ${sec("Eventi e ricorrenze", `${d.eventi.length} nel periodo`)}
-  <div class="card pad0"><div class="list">${d.eventi.map((r) => `<div class="li click" data-doc="${r.iddoc}"><div class="t">${esc(r.cliente.replace(/^z ?- ?/i, ""))}</div><div class="s">${esc(fmtDay(r.giorno, { year: true }))}${r.coperti ? ` · ${N(r.coperti)} persone` : ""}${r.coperti ? ` · ${E2(r.tot / r.coperti)} a persona` : ""}</div><div class="v">${E(r.tot)}</div></div>`).join("") || '<div class="empty">Nessun evento nel periodo</div>'}</div></div>
+  <div class="card pad0"><div class="list">${d.eventi.map((r) => `<div class="li click" data-doc="${r.iddoc}"><div class="t">${esc(r.cliente.replace(/^z ?- ?/i, ""))}</div><div class="s">${esc(fmtDay(r.giorno, { year: true }))}${r.coperti ? ` · ${N(r.coperti)} persone` : ""}${r.coperti ? ` · ${E2(r.tot / r.coperti)} a persona` : ""}</div><div class="v">${E(r.tot)}<small>${E(r.netto)} imp.</small></div></div>`).join("") || '<div class="empty">Nessun evento nel periodo</div>'}</div></div>
   <p class="note">Sono eventi i conti intestati a un nome che inizia con “Z -”, come fate già in Easyfatt.</p>
 
   ${d.camere.length ? `${sec("Camere", "incasso per mese")}<div class="card"><div class="chart-box small"><canvas id="cCamere"></canvas></div></div>` : ""}
@@ -809,7 +812,7 @@ function contiListWithDay(rows) {
   return `<div class="list">${rows.map((r) => `<div class="li click" data-doc="${r.iddoc}">
     <div class="t">${esc(r.cliente || "Senza nome")}</div>
     <div class="s">${esc(fmtDay(r.giorno, { year: true }))}${r.ts ? " · " + hhmm(r.ts) : ""} · ${esc(r.pagamento)}${r.coperti ? ` · ${N(r.coperti)} cop.` : ""}</div>
-    <div class="v">${E2(r.tot)}</div></div>`).join("")}</div>${rows.length >= 200 ? '<div class="empty">Mostro i 200 conti più recenti: restringi la ricerca o il periodo.</div>' : ""}`;
+    <div class="v">${E2(r.tot)}${r.netto != null ? `<small>${E2(r.netto)} imp.</small>` : ""}</div></div>`).join("")}</div>${rows.length >= 200 ? '<div class="empty">Mostro i 200 conti più recenti: restringi la ricerca o il periodo.</div>' : ""}`;
 }
 
 

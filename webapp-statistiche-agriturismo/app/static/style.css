@@ -220,3 +220,8 @@ main { overflow-x: clip; padding: 12px 12px 0; max-width: 760px; margin: 0 auto;
 .minibars b { position: absolute; top: -17px; left: 50%; transform: translateX(-50%); font-size: 10.5px; color: var(--text-2); white-space: nowrap; font-weight: 600; }
 
 .client-row .s { white-space: normal; }
+
+/* imponibile scritto piccolo accanto all'importo IVA inclusa */
+.imp { font-family: "Figtree", system-ui, sans-serif; font-size: 12px; font-weight: 500; color: var(--text-3); letter-spacing: 0; white-space: nowrap; }
+.hero .big .imp { font-size: 14px; vertical-align: middle; margin-left: 4px; }
+.tile .val .imp { display: block; font-size: 11.5px; margin-top: 1px; }
