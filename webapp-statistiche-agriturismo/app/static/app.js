@@ -279,7 +279,7 @@ async function openConto(id) {
     const sum = righe.reduce((s, r) => s + r.importo, 0);
     openSheet(`<h3>${esc(h.cliente || "Conto")}</h3>
       <div class="meta">${esc(fmtDay(h.giorno, { weekday: "long", year: true }))}${h.ts ? " · " + hhmm(h.ts) : ""} · ${esc(h.servizio)} · n. ${esc(h.num)}<br>${esc(h.pagamento)}${h.saldato === 0 && h.dasaldare > 0 ? ` · <b>da saldare ${E2(h.dasaldare)}</b>` : ""}</div>
-      <table>${righe.map((r) => `<tr><td>${esc(r.piatto)}</td><td class="n">${r.qta ? dec1.format(r.qta) + " ×" : ""}</td><td class="n">${E2(r.importo)}</td></tr>`).join("")}
+      <table>${righe.map((r) => `<tr><td>${esc(r.piatto)}</td><td class="n">${r.qta ? `${dec1.format(r.qta)} × <small class="unit">${E2(r.importo / r.qta)}</small>` : ""}</td><td class="n">${E2(r.importo)}</td></tr>`).join("")}
       <tr class="tot"><td>Totale conto, IVA inclusa</td><td></td><td class="n">${E2(h.tot)}<br><small style="color:var(--text-3);font-weight:500">${E2(h.netto)} imp.</small></td></tr></table>
       ${Math.abs(sum - h.tot) > 0.05 ? `<p class="note">Le righe sommano ${E2(sum)}: la differenza è uno sconto o un arrotondamento fatto sul conto.</p>` : ""}`);
   } catch (err) {
@@ -918,7 +918,7 @@ async function openProdotto(nome, dal, al) {
     openSheet(`<h3>${esc(nome)}</h3>
       <div class="meta">${esc(fmtRange(dal, al))} · ${dec1.format(q)} pz in ${plural(rows.length, "conto", "conti")} · <b>${E2(t)}</b> IVA inclusa</div>
       <table>${rows.map((r) => `<tr data-doc="${r.iddoc}" style="cursor:pointer"><td>${esc(r.cliente || "Senza nome")}<br><small style="color:var(--text-3)">${esc(fmtDay(r.giorno, { year: dal.slice(0, 4) !== al.slice(0, 4) }))}${r.ts ? " · " + hhmm(r.ts) : ""} · n. ${esc(r.num)}</small></td>
-        <td class="n">${dec1.format(r.qta)} pz</td><td class="n">${E2(r.importo)}</td></tr>`).join("")}</table>
+        <td class="n">${dec1.format(r.qta)} × <small class="unit">${r.qta ? E2(r.importo / r.qta) : ""}</small></td><td class="n">${E2(r.importo)}</td></tr>`).join("")}</table>
       <p class="note">Tocca un conto per aprirlo.</p>`);
   } catch (err) {
     openSheet(`<div class="err">${esc(err.message)}</div>`);
