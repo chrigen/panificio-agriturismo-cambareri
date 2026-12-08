@@ -15,6 +15,7 @@ self.addEventListener("push", (e) => {
       icon: "/static/icons/icon-192.png?v=2",
       badge: "/static/icons/badge-96.png?v=1",
       tag: d.tag || undefined,
+      renotify: !!d.tag,
       data: { url: d.url || "/#notifiche", id: d.id },
     });
     // pallino sull'icona dell'app (dove supportato)
@@ -40,5 +41,22 @@ self.addEventListener("notificationclick", (e) => {
       }
     }
     await self.clients.openWindow(url);
+  })());
+});
+
+// Il servizio push (Google/Apple) può rinnovare l'iscrizione da solo: la nuova va subito al server,
+// altrimenti il telefono risulta «attivo» ma non riceve più nulla.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil((async () => {
+    try {
+      let sub = event.newSubscription;
+      if (!sub) {
+        const { key } = await (await fetch("/api/push/key", { credentials: "same-origin" })).json();
+        const pad = "=".repeat((4 - (key.length % 4)) % 4);
+        const raw = atob((key + pad).replace(/-/g, "+").replace(/_/g, "/"));
+        sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) });
+      }
+      await fetch("/api/push/subscribe", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
+    } catch { /* ci pensa il riallineamento alla prossima apertura dell'app */ }
   })());
 });

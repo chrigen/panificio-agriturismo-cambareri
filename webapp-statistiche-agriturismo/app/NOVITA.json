@@ -1,5 +1,6 @@
 {
   "1.8.0": "Accesso personale con passkey, utenti e permessi, notifiche push e campanella degli avvisi, pulsante Installa app.",
   "1.8.1": "I riquadri di Oggi aprono le vendite del giorno; nell'elenco conti c'è la media a coperto di ogni tavolo; i filtri delle categorie contano i prodotti.",
-  "1.8.2": "Da ora ogni aggiornamento dell'app ti arriva come notifica e resta qui negli avvisi, con le novità. Puoi spegnerlo da Altro › Notifiche › Nuove versioni dell'app."
+  "1.8.2": "Da ora ogni aggiornamento dell'app ti arriva come notifica e resta qui negli avvisi, con le novità. Puoi spegnerlo da Altro › Notifiche › Nuove versioni dell'app.",
+  "1.8.3": "Notifiche più affidabili: il telefono si riallinea a ogni apertura dell'app, si rinnova da solo se Google o Apple cambiano l'iscrizione, e in Altro › Notifiche c'è «Riattiva» se smettono di arrivare."
 }

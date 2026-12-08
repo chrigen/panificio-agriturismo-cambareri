@@ -103,7 +103,7 @@ def push_event(ev, only_user=None):
 
     def subs(db):
         return db.all("""SELECT s.*, u.ruolo, u.sections, u.push_muted_channels FROM app.push_subscriptions s
-                         JOIN app.users u ON u.id = s.user_id WHERE u.active""")
+                         JOIN app.users u ON u.id = s.user_id WHERE u.active AND NOT u.must_change_password""")
     sent, gone = 0, []
     for s in wrun(subs):
         if only_user and s["user_id"] != only_user:
@@ -114,7 +114,8 @@ def push_event(ev, only_user=None):
                               "tag": f"ev-{ev['id']}", "id": ev["id"]})
         try:
             webpush({"endpoint": s["endpoint"], "keys": {"p256dh": s["p256dh"], "auth": s["auth"]}}, data=payload,
-                    vapid_private_key=key, vapid_claims={"sub": VAPID_SUBJECT}, ttl=86400, timeout=10)
+                    vapid_private_key=key, vapid_claims={"sub": VAPID_SUBJECT}, ttl=86400, timeout=10,
+                    headers={"Urgency": "high"})
             sent += 1
             wrun(lambda db: db.exec("UPDATE app.push_subscriptions SET last_ok_at = now() WHERE id = %(id)s", {"id": s["id"]}))
         except WebPushException as e:
@@ -381,7 +382,8 @@ def announce_version(version):
         notes = json.loads((Path(__file__).parent / "NOVITA.json").read_text())
     except (OSError, ValueError):
         notes = {}
-    testo = notes.get(version) or "L'app è stata aggiornata."
+    commit = (os.environ.get("RAILWAY_GIT_COMMIT_MESSAGE") or "").strip().splitlines()
+    testo = notes.get(version) or (commit[0][:300] if commit else "L'app è stata aggiornata.")
     emit("app", "versione", f"Nuova versione {version}", testo, url="/#notifiche", dedupe=f"ver:{version}")
 
 

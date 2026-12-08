@@ -282,3 +282,4 @@ main { overflow-x: clip; padding: 12px 12px 0; max-width: 760px; margin: 0 auto;
 .card.hero.golink .label::after { content: "  ›"; color: var(--text-3); }
 .li .v small.pc { color: var(--gold-dark); font-weight: 600; }
 .golink .tile:active, .card.hero.golink:active { background: var(--wash); }
+.pushask { padding: 14px; } .pushask .row2 { margin-bottom: 0; }

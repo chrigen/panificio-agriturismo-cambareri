@@ -1214,25 +1214,45 @@ async function enablePush() {
   await post("push/subscribe", sub.toJSON());
   pushSub = sub;
 }
+// riallineamento: a ogni apertura rimando al server l'iscrizione che il telefono ha davvero
+let pushSynced = false;
+async function syncPush(force) {
+  if ((pushSynced && !force) || !pushSupported() || Notification.permission !== "granted" || ME.impersonator) return false;
+  const sub = await loadPushSub();
+  if (!sub) return false;
+  await post("push/subscribe", sub.toJSON());
+  pushSynced = true;
+  return true;
+}
+async function resetPush() {
+  await disablePush().catch(() => {});
+  await enablePush();
+  pushSynced = true;
+}
 async function disablePush() {
   if (pushSub) { try { await post("push/unsubscribe", { endpoint: pushSub.endpoint }); } catch { /* ok */ } await pushSub.unsubscribe(); }
   pushSub = null;
 }
 async function openPushSettings() {
   await loadPushSub();
+  syncPush(true).catch(() => {});
   let d = { canali: [], muted: [] };
   try { d = await api("notifiche", { limit: 1 }); } catch { /* ok */ }
   const muted = new Set(d.muted || []);
   const iosHint = isIOS() && !isStandalone();
   openSheet(`<h3>Notifiche</h3><div class="meta">${esc(pushStatusText())}</div>
     ${iosHint ? `<p class="note">Su iPhone le notifiche arrivano solo all'app installata: tocca <b>Condividi</b> e poi <b>Aggiungi alla schermata Home</b>, apri l'app dall'icona e torna qui.</p>` : ""}
-    ${pushSupported() && !ME.impersonator ? `<div class="row2">${pushSub ? '<button class="btn" id="poff">Disattiva qui</button><button class="btn gold" id="ptest">Manda una prova</button>' : '<button class="btn gold wide" id="pon">Attiva le notifiche su questo dispositivo</button>'}</div>` : ""}
+    ${pushSupported() && !ME.impersonator ? `<div class="row2">${pushSub ? '<button class="btn" id="poff">Disattiva</button><button class="btn" id="preset">Riattiva</button><button class="btn gold" id="ptest">Prova</button>' : '<button class="btn gold wide" id="pon">Attiva le notifiche su questo dispositivo</button>'}</div>
+    ${pushSub ? '<p class="note" style="margin-top:0">Se le notifiche non arrivano più tocca <b>Riattiva</b>: rifà l\'iscrizione e manda subito una prova.</p>' : ""}` : ""}
     <h4 class="sh">Cosa ricevere</h4>
     <div class="list boxed">${(d.canali || []).map((c) => `<label class="li toggle"><div class="t">${esc(c.nome)}</div><div class="s">${esc(CANALI_DESC[c.k] || "")}</div><div class="v"><input type="checkbox" data-ch="${c.k}" ${muted.has(c.k) ? "" : "checked"} ${ME.impersonator ? "disabled" : ""}></div></label>`).join("") || '<div class="empty">Nessun avviso disponibile per il tuo utente</div>'}</div>
     ${canManage() ? `<p class="note">Le fatture dei fornitori arrivano solo per i fornitori che segui: apri un fornitore in <b>Fatture › Fornitori</b> e attiva «Avvisami».</p>` : ""}`);
   const b = $("#sheetbody");
   if ($("#pon", b)) $("#pon", b).onclick = async () => { try { await enablePush(); flash("Notifiche attive"); openPushSettings(); } catch (e) { flash(e.message); } };
   if ($("#poff", b)) $("#poff", b).onclick = async () => { await disablePush(); openPushSettings(); };
+  if ($("#preset", b)) $("#preset", b).onclick = async () => {
+    try { await resetPush(); await post("push/test"); flash("Riattivate: ti ho mandato una prova"); openPushSettings(); } catch (e) { flash(e.message); }
+  };
   if ($("#ptest", b)) $("#ptest", b).onclick = async () => { try { await post("push/test"); flash("Prova inviata"); } catch (e) { flash(e.message); } };
   b.querySelectorAll("[data-ch]").forEach((x) => (x.onchange = async () => {
     const m = [...b.querySelectorAll("[data-ch]")].filter((c) => !c.checked).map((c) => c.dataset.ch);
@@ -1255,12 +1275,18 @@ async function viewNotifiche(v, alive) {
   if (!alive()) return;
   destroyCharts();
   setBell(d.non_letti);
-  v.innerHTML = `<div class="sec"><h2>Avvisi</h2>${d.non_letti ? '<button class="mini" id="allread">Segna tutti come letti</button>' : ""}</div>
+  await loadPushSub();
+  const askPush = pushSupported() && Notification.permission !== "granted" && !ME.impersonator && !sessionStorage.getItem("pushLater");
+  v.innerHTML = `${askPush ? `<div class="card pushask"><b>Ricevi le notifiche su questo dispositivo</b><div class="row2"><button class="btn gold" id="pushyes">Attiva</button><button class="btn" id="pushno">Non ora</button></div></div>` : ""}
+    ${isIOS() && !isStandalone() && !pushSupported() ? `<div class="card pushask"><b>Notifiche su iPhone</b><p class="note" style="margin:4px 0 0">Arrivano solo all'app installata: Condividi › Aggiungi alla schermata Home, poi apri l'app dall'icona.</p></div>` : ""}
+    <div class="sec"><h2>Avvisi</h2>${d.non_letti ? '<button class="mini" id="allread">Segna tutti come letti</button>' : ""}</div>
     <div class="card pad0"><div class="list">${d.eventi.map((e) => `<div class="li click notif ${e.letto ? "" : "unread"}" data-ev="${e.id}" data-url="${esc(e.url || "")}">
       <div class="t"><span class="nico ch-${e.channel}">${CH_ICON[e.channel] || "•"}</span>${esc(e.title)}</div>
       <div class="s wrap">${esc(e.body)}</div><div class="s">${esc(when(e.created_at))}</div></div>`).join("") || '<div class="empty">Nessun avviso per ora. Qui arrivano riepiloghi, fatture scartate, fatture dei fornitori seguiti e problemi di aggiornamento.</div>'}</div></div>
     <p style="text-align:center"><button class="btn" id="pset">Impostazioni notifiche</button></p>`;
   $("#pset").onclick = openPushSettings;
+  if ($("#pushyes")) $("#pushyes").onclick = async () => { try { await enablePush(); flash("Notifiche attive"); show(); } catch (e) { flash(e.message); } };
+  if ($("#pushno")) $("#pushno").onclick = () => { sessionStorage.setItem("pushLater", "1"); show(); };
   if ($("#allread")) $("#allread").onclick = async () => { await post("notifiche/letto", { tutte: true }); show(); };
   v.querySelectorAll("[data-ev]").forEach((el) => (el.onclick = async () => {
     post("notifiche/letto", { ids: [+el.dataset.ev] }).then(refreshBell).catch(() => {});
@@ -1461,7 +1487,7 @@ async function boot() {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadSync(); checkVersion(); } });
   window.addEventListener("pageshow", (e) => { if (e.persisted) checkVersion(); });
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=" + encodeURIComponent(window.APP_VERSION || ""), { scope: "/", updateViaCache: "none" }).then(loadPushSub).catch(() => {});
+    navigator.serviceWorker.register("/sw.js?v=" + encodeURIComponent(window.APP_VERSION || ""), { scope: "/", updateViaCache: "none" }).then(() => syncPush()).catch(() => {});
     navigator.serviceWorker.addEventListener("message", (e) => {
       if (e.data && e.data.type === "push") { refreshBell(); if (state.tab === "notifiche") show(); }
       if (e.data && e.data.type === "open") { const h = new URL(e.data.url).hash.slice(1); if (VIEWS[h]) go(h); }
