@@ -294,3 +294,4 @@ table.ivat tr:last-child td { border-bottom: 0; }
 table.ivat td.good { color: var(--good); }
 .li .s.wrap { white-space: normal; }
 .tile .sub .was { color: var(--text-3); font-weight: 500; }
+.tile .sub .prevline { display: block; margin-top: 2px; }

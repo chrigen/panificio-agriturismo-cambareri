@@ -393,7 +393,7 @@ def oggi(db, giorno):
     pagamenti = breakdown(db, giorno, giorno, "pagamento")
     return {"giorno": giorno.isoformat(), "kpi": k, "settimana_scorsa": settimana_scorsa,
             "anno_scorso": anno_scorso, "media_stesso_giorno": media, "orari": orari, "top": top,
-            "conti": lista, "mtd": mtd, "mtd_prev": mtd_prev, "ytd": ytd, "ytd_prev": ytd_prev,
+            "conti": lista, "mtd": mtd, "mtd_prev": mtd_prev, "ytd": ytd, "ytd_prev": ytd_prev, "prev_giorno": pgiorno,
             "pagamenti": pagamenti}
 
 

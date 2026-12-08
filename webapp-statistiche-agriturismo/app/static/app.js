@@ -27,14 +27,14 @@ const imp2 = (v) => (v == null ? "" : ``);
 const plural = (n, one, many) => `${N(n)} ${n === 1 ? one : many}`;
 const hhmm = (ts) => (ts ? ts.slice(11, 16) : "");
 
-function delta(cur, prev, { invert = false, label = "", money = false } = {}) {
+function delta(cur, prev, { invert = false, label = "", money = false, fmt = E } = {}) {
   if (cur == null || prev == null) return "";
   if (!prev) return cur ? `<span class="delta eq">nuovo${label ? " " + label : ""}</span>` : "";
   const r = cur / prev - 1;
   if (Math.abs(r) < 0.005) return `<span class="delta eq">= ${label}</span>`;
   const up = r > 0;
   const good = invert ? !up : up;
-  const diff = money ? ` (${up ? "+" : "−"}${E(Math.abs(cur - prev))})` : "";
+  const diff = money ? ` (${up ? "+" : "−"}${fmt(Math.abs(cur - prev))})` : "";
   return `<span class="delta ${good ? "up" : "down"}">${up ? "▲" : "▼"} ${up ? "+" : "−"}${pct0.format(Math.abs(r))}${diff}</span>${label ? " " + label : ""}`;
 }
 
@@ -315,6 +315,10 @@ async function viewOggi(v, alive) {
   const k = d.kpi, ws = d.settimana_scorsa, ly = d.anno_scorso, m = d.media_stesso_giorno;
   const dow = GIORNI[(parse(d.giorno).getDay() || 7)].toLowerCase();
   const nothing = !k.conti;
+  // anno prima, stesso giorno: periodo e valore accanto alla variazione
+  const pg = parse(d.prev_giorno || d.giorno);
+  const fmtPg = `${pg.getDate()} ${MESI[pg.getMonth()]} ${pg.getFullYear()}`;
+  const prevLine = (dl, txt) => `${dl}<span class="was prevline">${txt}</span>`;
   v.innerHTML = `
   <div class="card hero" data-govendite="prodotti">
     <div class="label">Incasso della giornata, IVA inclusa</div>
@@ -334,12 +338,12 @@ async function viewOggi(v, alive) {
     ${tile("Cena", E(k.cena), `${N(k.coperti_cena)} coperti`)}
   </div>
 
-  ${sec("Il mese e l'anno", "rispetto allo stesso periodo dell'anno prima")}
+  ${sec("Il mese e l'anno", "confronto con l'anno prima fino allo stesso giorno")}
   <div class="tiles">
-    ${tile(`Da inizio ${MESI[parse(d.giorno).getMonth()]}`, E(d.mtd.incasso), `${delta(d.mtd.incasso, d.mtd_prev.incasso)}<span class="was"> vs ${E(d.mtd_prev.incasso)} nel ${parse(d.giorno).getFullYear() - 1}</span>`)}
-    ${tile(`Da inizio ${parse(d.giorno).getFullYear()}`, E(d.ytd.incasso), `${delta(d.ytd.incasso, d.ytd_prev.incasso)}<span class="was"> vs ${E(d.ytd_prev.incasso)} nel ${parse(d.giorno).getFullYear() - 1}</span>`)}
-    ${tile("Coperti del mese", N(d.mtd.coperti), `${delta(d.mtd.coperti, d.mtd_prev.coperti)}<span class="was"> vs ${N(d.mtd_prev.coperti)} nel ${parse(d.giorno).getFullYear() - 1}</span>`)}
-    ${tile("Coperti dell'anno", N(d.ytd.coperti), `${delta(d.ytd.coperti, d.ytd_prev.coperti)}<span class="was"> vs ${N(d.ytd_prev.coperti)} nel ${parse(d.giorno).getFullYear() - 1}</span>`)}
+    ${tile(`Da inizio ${MESI[parse(d.giorno).getMonth()]}`, E(d.mtd.incasso), prevLine(delta(d.mtd.incasso, d.mtd_prev.incasso, { money: true }), `dal 1° ${MESI[pg.getMonth()]} al ${fmtPg}: ${E(d.mtd_prev.incasso)}`))}
+    ${tile(`Da inizio ${parse(d.giorno).getFullYear()}`, E(d.ytd.incasso), prevLine(delta(d.ytd.incasso, d.ytd_prev.incasso, { money: true }), `dal 1° gen al ${fmtPg}: ${E(d.ytd_prev.incasso)}`))}
+    ${tile("Coperti del mese", N(d.mtd.coperti), prevLine(delta(d.mtd.coperti, d.mtd_prev.coperti, { money: true, fmt: N }), `dal 1° ${MESI[pg.getMonth()]} al ${fmtPg}: ${N(d.mtd_prev.coperti)}`))}
+    ${tile("Coperti dell'anno", N(d.ytd.coperti), prevLine(delta(d.ytd.coperti, d.ytd_prev.coperti, { money: true, fmt: N }), `dal 1° gen al ${fmtPg}: ${N(d.ytd_prev.coperti)}`))}
   </div>
 
   ${d.orari.length ? `${sec("Conti chiusi per ora")}<div class="card"><div class="chart-box small"><canvas id="cOre"></canvas></div></div>` : ""}
