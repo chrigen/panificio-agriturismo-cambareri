@@ -294,6 +294,7 @@ def api_andamento(dal: str = None, al: str = None):
         return {
             "dal": d, "al": a,
             "kpi": Q.kpi_with_prev(db, d, a),
+            "iva": Q.iva(db, d, a),
             "serie": Q.series(db, d, a),
             "settimana": Q.weekdays(db, d, a),
             "heatmap": Q.heatmap(db, d, a),

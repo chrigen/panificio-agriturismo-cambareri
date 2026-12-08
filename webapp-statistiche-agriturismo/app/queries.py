@@ -635,3 +635,35 @@ def vendite_prodotto(db, dal, al, nome):
     , x AS (SELECT iddoc, sum(qta) AS qta, sum(importo) AS importo FROM righe WHERE piatto = %(nome)s GROUP BY iddoc)
     SELECT s.iddoc, s.num, s.giorno, s.ts, s.cliente, s.pagamento, s.tot, s.netto, x.qta, x.importo
     FROM x JOIN sel s USING (iddoc) ORDER BY s.giorno DESC, s.ts DESC NULLS LAST LIMIT 1000""", {**{"dal": dal, "al": al}, "nome": nome})
+
+
+# ---------------------------------------------------------------- riepilogo IVA (sezione Andamento)
+
+def iva(db, dal, al):
+    """IVA del periodo, separata per fonte. Note di credito in negativo.
+    - banco: totale meno imponibile dei conti (tipodoc B)
+    - fatture emesse /A: totale meno imponibile SdI (per le più vecchie stimato al 10%)
+    - fatture ricevute: totale meno imponibile (SdI o registrazione Easyfatt); senza imponibile = non conteggiate
+    """
+    p = {"dal": dal, "al": al}
+    sgn = "CASE WHEN tipo = 'Nota di credito' THEN -1 ELSE 1 END"
+    rows = db.all(with_(DOCS, sel(), FE, FR) + f""",
+    m AS (SELECT generate_series(date_trunc('month', %(dal)s::date), date_trunc('month', %(al)s::date), '1 month')::date AS mese),
+    b AS (SELECT date_trunc('month', giorno)::date AS mese, sum(tot - netto) AS iva, sum(tot) AS tot, count(*) AS n
+          FROM sel GROUP BY 1),
+    e AS (SELECT date_trunc('month', datadoc)::date AS mese, sum({sgn} * abs(totale - imponibile)) AS iva,
+                 sum({sgn} * abs(totale)) AS tot, count(*) AS n, count(*) FILTER (WHERE imponibile_stimato) AS stimate
+          FROM fe WHERE datadoc BETWEEN %(dal)s AND %(al)s GROUP BY 1),
+    r AS (SELECT date_trunc('month', datadoc)::date AS mese,
+                 sum({sgn} * abs(totale - imponibile)) FILTER (WHERE imponibile IS NOT NULL) AS iva,
+                 sum({sgn} * abs(totale)) AS tot, count(*) AS n, count(*) FILTER (WHERE imponibile IS NULL) AS senza
+          FROM frk WHERE datadoc BETWEEN %(dal)s AND %(al)s GROUP BY 1)
+    SELECT m.mese,
+           COALESCE(b.iva, 0)::float8 AS banco, COALESCE(b.tot, 0)::float8 AS banco_tot, COALESCE(b.n, 0) AS banco_n,
+           COALESCE(e.iva, 0)::float8 AS fatture, COALESCE(e.tot, 0)::float8 AS fatture_tot, COALESCE(e.n, 0) AS fatture_n,
+           COALESCE(e.stimate, 0) AS fatture_stimate,
+           COALESCE(r.iva, 0)::float8 AS ricevute, COALESCE(r.tot, 0)::float8 AS ricevute_tot, COALESCE(r.n, 0) AS ricevute_n,
+           COALESCE(r.senza, 0) AS ricevute_senza
+    FROM m LEFT JOIN b USING (mese) LEFT JOIN e USING (mese) LEFT JOIN r USING (mese) ORDER BY m.mese""", p)
+    tot = {k: sum(r[k] for r in rows) for k in (rows[0] if rows else {}) if k != "mese"}
+    return {"mesi": rows, "tot": tot}

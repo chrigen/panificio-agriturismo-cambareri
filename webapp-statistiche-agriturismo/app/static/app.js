@@ -22,8 +22,8 @@ const parse = (s) => { const [y, m, d] = s.slice(0, 10).split("-").map(Number); 
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const fmtDay = (s, opt = {}) => parse(s).toLocaleDateString("it-IT", { weekday: opt.weekday === false ? undefined : (opt.weekday ?? "short"), day: "numeric", month: "short", year: opt.year ? "numeric" : undefined });
 const fmtRange = (a, b) => (a === b ? fmtDay(a, { year: true }) : `${fmtDay(a, { weekday: false })} – ${fmtDay(b, { weekday: false, year: true })}`);
-const imp = (v) => (v == null ? "" : `<small class="imp">${E(v)} imp.</small>`);
-const imp2 = (v) => (v == null ? "" : `<small class="imp">${E2(v)} imp.</small>`);
+const imp = (v) => (v == null ? "" : ``);
+const imp2 = (v) => (v == null ? "" : ``);
 const plural = (n, one, many) => `${N(n)} ${n === 1 ? one : many}`;
 const hhmm = (ts) => (ts ? ts.slice(11, 16) : "");
 
@@ -243,7 +243,7 @@ function hbars(rows, { name = "k", val = "incasso", prev = "prev_incasso", fmt =
     const w = Math.max(0, (r[val] || 0) / max * 100);
     const pv = prev && r[prev] ? `<span class="bar-prev" style="left:calc(${(r[prev] / max * 100).toFixed(2)}% - 1px)" title="anno prima: ${esc(fmt(r[prev]))}"></span>` : "";
     const share = tot ? pct0.format((r[val] || 0) / tot) : "";
-    const impTxt = r.netto != null && val !== "netto" && fmt === E ? `<span>${E(r.netto)} imp.</span>` : "";
+    const impTxt = "";
     const extra = impTxt + (meta ? meta(r) : `<span>${share} del totale</span>${prev ? `<span>${delta(r[val], r[prev], { label: "vs anno prima" })}</span>` : ""}`);
     return `<div class="bar-row ${click ? "click" : ""}" data-i="${i}">
       <div class="bar-name">${esc(r[name])}</div><div class="bar-val">${fmt(r[val])}</div>
@@ -259,7 +259,7 @@ function contiList(rows, { limit = 30 } = {}) {
   const item = (r) => `<div class="li click" data-doc="${r.iddoc}">
       <div class="t">${esc(r.cliente || "Senza nome")}${r.canale === "Eventi" ? '<span class="tag">evento</span>' : ""}${r.saldato === 0 && r.dasaldare > 0 ? '<span class="tag warn">da saldare</span>' : ""}</div>
       <div class="s">${r.ts ? hhmm(r.ts) + " · " : ""}${esc(r.pagamento)}${perCop(r)} · n. ${esc(r.num)}</div>
-      <div class="v">${E2(r.tot)}${r.netto != null ? `<small>${E2(r.netto)} imp.</small>` : ""}${perCopV(r)}</div></div>`;
+      <div class="v">${E2(r.tot)}${perCopV(r)}</div></div>`;
   setTimeout(() => {
     const box = document.getElementById(id);
     if (!box) return;
@@ -282,7 +282,7 @@ async function openConto(id) {
     openSheet(`<h3>${esc(h.cliente || "Conto")}</h3>
       <div class="meta">${esc(fmtDay(h.giorno, { weekday: "long", year: true }))}${h.ts ? " · " + hhmm(h.ts) : ""} · ${esc(h.servizio)} · n. ${esc(h.num)}<br>${esc(h.pagamento)}${h.saldato === 0 && h.dasaldare > 0 ? ` · <b>da saldare ${E2(h.dasaldare)}</b>` : ""}</div>
       <table>${righe.map((r) => `<tr><td>${esc(r.piatto)}</td><td class="n">${r.qta ? `${dec1.format(r.qta)} × <small class="unit">${E2(r.importo / r.qta)}</small>` : ""}</td><td class="n">${E2(r.importo)}</td></tr>`).join("")}
-      <tr class="tot"><td>Totale conto, IVA inclusa</td><td></td><td class="n">${E2(h.tot)}<br><small style="color:var(--text-3);font-weight:500">${E2(h.netto)} imp.</small></td></tr></table>
+      <tr class="tot"><td>Totale conto, IVA inclusa</td><td></td><td class="n">${E2(h.tot)}</td></tr></table>
       ${Math.abs(sum - h.tot) > 0.05 ? `<p class="note">Le righe sommano ${E2(sum)}: la differenza è uno sconto o un arrotondamento fatto sul conto.</p>` : ""}`);
   } catch (err) {
     openSheet(`<div class="err">${esc(err.message)}</div>`);
@@ -377,6 +377,23 @@ async function viewOggi(v, alive) {
 }
 
 // ------------------------------------------------------------ pagina: Andamento
+// riepilogo IVA del periodo: banco, fatture emesse, fatture ricevute
+function ivaHtml(iv) {
+  if (!iv || !iv.mesi || !iv.mesi.length) return "";
+  const t = iv.tot;
+  const saldo = t.banco + t.fatture - t.ricevute;
+  const row = (nome, val, sub) => `<div class="li"><div class="t">${nome}</div><div class="s wrap">${sub}</div><div class="v">${E2(val)}</div></div>`;
+  const mesi = iv.mesi.length > 1 ? `<div class="card pad0" style="margin-top:10px"><table class="ivat"><tr><th>Mese</th><th>Banco</th><th>Fatture</th><th>Ricevute</th><th>Saldo</th></tr>
+    ${iv.mesi.map((m) => { const dd = parse(m.mese); const sl = m.banco + m.fatture - m.ricevute; return `<tr><td>${MESI[dd.getMonth()]} ${String(dd.getFullYear()).slice(2)}</td><td>${E(m.banco)}</td><td>${E(m.fatture)}</td><td>${E(m.ricevute)}</td><td class="${sl < 0 ? "good" : ""}">${E(sl)}</td></tr>`; }).join("")}</table></div>` : "";
+  return `${sec("Riepilogo IVA", "nel periodo scelto")}
+  <div class="card pad0"><div class="list">
+    ${row("IVA vendite al banco", t.banco, `su ${E(t.banco_tot)} incassati · ${plural(t.banco_n, "conto", "conti")}`)}
+    ${row("IVA fatture emesse", t.fatture, `su ${E(t.fatture_tot)} · ${plural(t.fatture_n, "fattura", "fatture")} /A${t.fatture_stimate ? ` · ${N(t.fatture_stimate)} stimate al 10%` : ""}`)}
+    ${row("IVA fatture ricevute", t.ricevute, `su ${E(t.ricevute_tot)} · ${plural(t.ricevute_n, "fattura", "fatture")}${t.ricevute_senza ? ` · ${N(t.ricevute_senza)} senza importo IVA, escluse` : ""}`)}
+    <div class="li ivasaldo"><div class="t">${saldo >= 0 ? "Saldo IVA a debito" : "Saldo IVA a credito"}</div><div class="s wrap">banco + fatture emesse − fatture ricevute</div><div class="v">${E2(Math.abs(saldo))}</div></div>
+  </div></div>${mesi}
+  <p class="note">Cifre indicative dai dati di Easyfatt e del registro SdI, note di credito sottratte: per la liquidazione fa fede il commercialista.</p>`;
+}
 async function viewAndamento(v, alive) {
   const [dal, al] = period();
   const d = await api("andamento", { dal, al });
@@ -424,7 +441,8 @@ async function viewAndamento(v, alive) {
   <div class="card">${hbars(d.pagamenti, { meta: (r) => `<span>${plural(r.conti, "conto", "conti")}</span><span>${delta(r.incasso, r.prev_incasso, { label: "vs anno prima" })}</span>` })}${prevLegend}</div>
 
   ${sec("Giornate migliori")}
-  <div class="card pad0"><div class="list">${d.top_giorni.map((r) => `<div class="li click" data-day="${r.giorno}"><div class="t">${esc(fmtDay(r.giorno, { weekday: "long", year: true }))}</div><div class="s">${N(r.coperti)} coperti · ${N(r.conti)} conti</div><div class="v">${E(r.incasso)}<small>${E(r.netto)} imp.</small></div></div>`).join("") || '<div class="empty">Nessun dato</div>'}</div></div>`;
+  <div class="card pad0"><div class="list">${d.top_giorni.map((r) => `<div class="li click" data-day="${r.giorno}"><div class="t">${esc(fmtDay(r.giorno, { weekday: "long", year: true }))}</div><div class="s">${N(r.coperti)} coperti · ${N(r.conti)} conti</div><div class="v">${E(r.incasso)}</div></div>`).join("") || '<div class="empty">Nessun dato</div>'}</div></div>
+  ${hasSec("fatture") ? ivaHtml(d.iva) : ""}`;
 
   v.querySelectorAll("[data-day]").forEach((el) => (el.onclick = () => { state.giorno = el.dataset.day; go("oggi"); }));
   v.querySelectorAll("#metric button").forEach((b) => (b.onclick = () => { state.metric = b.dataset.m; v.querySelectorAll("#metric button").forEach((x) => x.classList.toggle("on", x === b)); drawSerie(d.serie); }));
@@ -577,9 +595,9 @@ async function viewCosti(v, alive, inFatture = false) {
     <div class="deltas"><span>${delta(d.cur.tot, d.prev.tot, { invert: true, money: true })} vs anno prima</span><span>${N(d.cur.fatture)} fatture</span></div>
   </div>
   <div class="tiles">
-    ${tile("Incassi al banco", `${E(d.incassi_tot)}`, `${E(d.incassi_netto)} imponibile`)}
+    ${tile("Incassi al banco", `${E(d.incassi_tot)}`)}
     ${tile("Costi su incassi", ratio == null ? "—" : pct0.format(ratio), "calcolato sugli imponibili")}
-    ${tile("Differenza indicativa", E(d.incassi_tot - d.cur.tot), `${E(d.incassi_netto - d.cur.netto)} imponibile`)}
+    ${tile("Differenza indicativa", E(d.incassi_tot - d.cur.tot))}
     ${tile("Fatture registrate", N(d.cur.fatture), delta(d.cur.fatture, d.prev.fatture, { invert: true }))}
   </div>
   <p class="note">Conta solo le fatture registrate in Easyfatt: stipendi, contributi, F24 e spese non registrate non ci sono. La differenza è un'indicazione, non un bilancio.</p>
@@ -595,7 +613,7 @@ async function viewCosti(v, alive, inFatture = false) {
   <div class="card pad0"><div class="list">${d.da_pagare.map((r) => `<div class="li click forn-row" data-forn="${r.idanagr ?? ""}" data-fnome="${esc(r.fornitore)}"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.dasaldare)}</div></div>`).join("") || '<div class="empty">Nessuna fattura del periodo risulta da saldare in Easyfatt</div>'}</div></div>
 
   ${sec("Ultime fatture")}
-  <div class="card pad0"><div class="list">${d.ultime.map((r) => `<div class="li click forn-row" data-forn="${r.idanagr ?? ""}" data-fnome="${esc(r.fornitore)}"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.tot)}<small>${E2(r.netto)} imp.</small></div></div>`).join("") || '<div class="empty">Nessuna fattura nel periodo</div>'}</div></div>`;
+  <div class="card pad0"><div class="list">${d.ultime.map((r) => `<div class="li click forn-row" data-forn="${r.idanagr ?? ""}" data-fnome="${esc(r.fornitore)}"><div class="t">${esc(r.fornitore)}</div><div class="s">${esc(fmtDay(r.data, { weekday: false, year: true }))} · n. ${esc(r.numdoc || "")} · ${esc(r.pagamento || "")}</div><div class="v">${E2(r.tot)}</div></div>`).join("") || '<div class="empty">Nessuna fattura nel periodo</div>'}</div></div>`;
 
   if (inFatture) bindFattSubnav(v);
   v.querySelectorAll("#fornbars .bar-row.click").forEach((el) => (el.onclick = () => { const f = d.fornitori[+el.dataset.i]; openFornitore(f.idanagr, f.k); }));
@@ -607,7 +625,7 @@ async function viewCosti(v, alive, inFatture = false) {
     ] },
     options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false }, datasets: { bar: { categoryPercentage: .7, barPercentage: .9 } },
       scales: { y: { ...gridY, ticks: { ...gridY.ticks, callback: moneyTick } }, x: noGridX },
-      plugins: { tooltip: { callbacks: { label: (c) => { const r = d.mesi[c.dataIndex]; const n = c.datasetIndex === 0 ? r.incassi_netto : r.costi_netto; return ` ${c.dataset.label}: ${E(c.raw)} (${E(n)} imp.)`; }, footer: (it) => { const r = d.mesi[it[0].dataIndex]; return r.incassi_netto ? `Costi = ${pct0.format(r.costi_netto / r.incassi_netto)} degli incassi (imponibili)` : ""; } } } } },
+      plugins: { tooltip: { callbacks: { label: (c) => { const r = d.mesi[c.dataIndex]; return ` ${c.dataset.label}: ${E(c.raw)}`; }, footer: (it) => { const r = d.mesi[it[0].dataIndex]; return r.incassi_netto ? `Costi = ${pct0.format(r.costi_netto / r.incassi_netto)} degli incassi (imponibili)` : ""; } } } } },
   });
 }
 
@@ -625,7 +643,7 @@ async function viewFatture(v, alive) {
   ${fattSubnav()}
   <div class="card hero">
     <div class="label">Fatturato emesso (serie /A) ${esc(periodLabel())}, IVA inclusa</div>
-    <div class="big">${E(c.totale)} <small class="imp">${E(c.imponibile)} imp.${c.stimato ? "*" : ""}</small></div>
+    <div class="big">${E(c.totale)} </div>
   </div>
 
   ${sec("Fatturato per mese", "IVA inclusa")}
@@ -645,7 +663,6 @@ async function viewFatture(v, alive) {
   ${d.scartate.length ? `${sec("Scartate dallo SdI, da reinviare", `${d.scartate.length}`)}
   <div class="card pad0"><div class="list">${d.scartate.map((r) => `<div class="li"><div class="t">${esc(r.numdoc)} · ${esc(r.nome || "")}</div><div class="s">${esc(fmtDay(r.datadoc, { weekday: false, year: true }))} · ${esc(r.descstato || "scartata")}</div><div class="v">${E2(r.totale)}</div></div>`).join("")}</div></div>
   <p class="note">Fatture dell'ultimo anno che nel registro risultano solo scartate (per quel numero e quel cliente). Quelle scartate per "fattura duplicata" vanno riemesse con un numero nuovo. Se lo avete già fatto, ignoratele.</p>` : ""}
-  ${c.stimato ? `<p class="note">* Per le fatture più vecchie il registro SdI non riporta l'imponibile: lo stimo togliendo l'IVA al 10%.</p>` : ""}
   <p class="note">Fonte: registro delle fatture elettroniche inviate allo SdI (serie /A). Per ogni numero conta l'ultimo invio valido; le scartate non sono sommate.</p>`;
 
   const renderInvoices = (limit) => {
@@ -654,7 +671,7 @@ async function viewFatture(v, alive) {
     $("#flist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, limit).map((r) => `<div class="li click client-row" data-key="${esc(r.key)}">
       <div class="t">${esc(r.nome)}${r.tipo !== "Fattura" ? '<span class="tag">nota di credito</span>' : ""}</div>
       <div class="s">n. ${esc(r.numdoc)} · ${esc(fmtDay(r.datadoc, { year: true }))}</div>
-      <div class="v">${E2(r.totale)}<small>${E2(r.imponibile)} imp.${r.imponibile_stimato ? "*" : ""}</small></div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="fmore">Mostra tutte (${rows.length})</button>` : ""}` : `<div class="empty">Nessuna fattura</div>`;
+      <div class="v">${E2(r.totale)}</div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="fmore">Mostra tutte (${rows.length})</button>` : ""}` : `<div class="empty">Nessuna fattura</div>`;
     const m = $("#fmore");
     if (m) m.onclick = () => renderInvoices(5000);
   };
@@ -666,7 +683,7 @@ async function viewFatture(v, alive) {
       <div class="li click client-row" data-key="${esc(r.key)}">
         <div class="t">${esc(r.k)}</div>
         <div class="s">${r.piva ? `P.IVA ${esc(r.piva)} · ` : ""}ultima ${esc(fmtDay(r.ultima, { weekday: false, year: true }))}</div>
-        <div class="v">${E(r.totale)}<small>${E(r.imponibile)} imp.</small></div>
+        <div class="v">${E(r.totale)}</div>
         <div style="grid-column:1/-1;height:4px;background:var(--heat-0);border-radius:2px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${(r.totale / max * 100).toFixed(1)}%;background:var(--series-1)"></div></div>
       </div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="cmore">Mostra tutte (${rows.length})</button>` : ""}` : `<div class="empty">Nessuna azienda</div>`;
     const m = $("#cmore");
@@ -686,12 +703,11 @@ async function viewRicevute(v, alive) {
   if (!alive()) return;
   destroyCharts(); serieChart = null;
   const c = d.cur;
-  const impNote = c.senza_imponibile ? "*" : "";
   v.innerHTML = `
   ${fattSubnav()}
   <div class="card hero">
     <div class="label">Fatture ricevute dai fornitori ${esc(periodLabel())}, IVA inclusa</div>
-    <div class="big">${E(c.totale)} <small class="imp">${E(c.imponibile)} imp.${impNote}</small></div>
+    <div class="big">${E(c.totale)} </div>
   </div>
 
   ${sec("Fatture ricevute per mese", "IVA inclusa")}
@@ -707,7 +723,6 @@ async function viewRicevute(v, alive) {
     <input class="search" id="rq" type="search" placeholder="Cerca per fornitore o numero…" autocomplete="off">
     <div class="card pad0" id="rlist"></div>
   </div>
-  ${impNote ? `<p class="note">* Il registro SdI riporta l'imponibile solo da fine 2025; per le fatture precedenti lo prendo dalla registrazione in Easyfatt quando c'è. ${N(c.senza_imponibile)} fatture del periodo non hanno l'imponibile, quindi la cifra "imp." è parziale.</p>` : ""}
   <p class="note">Fonte: registro delle fatture elettroniche ricevute dallo SdI, tutte, anche quelle non registrate in Easyfatt.</p>`;
 
   const renderList = (limit) => {
@@ -716,7 +731,7 @@ async function viewRicevute(v, alive) {
     $("#rlist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, limit).map((r) => `<div class="li click forn-ric" data-key="${esc(r.key)}">
       <div class="t">${esc(r.nome)}${r.tipo !== "Fattura" ? '<span class="tag">nota di credito</span>' : ""}</div>
       <div class="s">n. ${esc(r.numdoc)} · ${esc(fmtDay(r.datadoc, { year: true }))}</div>
-      <div class="v">${E2(r.totale)}<small>${r.imponibile != null ? `${E2(r.imponibile)} imp.` : "imp. n.d."}</small></div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="rmore">Mostra tutte (${rows.length})</button>` : ""}` : `<div class="empty">Nessuna fattura</div>`;
+      <div class="v">${E2(r.totale)}<small></small></div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="rmore">Mostra tutte (${rows.length})</button>` : ""}` : `<div class="empty">Nessuna fattura</div>`;
     const m = $("#rmore");
     if (m) m.onclick = () => renderList(5000);
   };
@@ -728,7 +743,7 @@ async function viewRicevute(v, alive) {
       <div class="li click forn-ric" data-key="${esc(r.key)}">
         <div class="t">${esc(r.k)}</div>
         <div class="s">${r.piva ? `P.IVA ${esc(r.piva)} · ` : ""}ultima ${esc(fmtDay(r.ultima, { weekday: false, year: true }))}</div>
-        <div class="v">${E(r.totale)}<small>${E(r.imponibile)} imp.${r.senza_imponibile ? "*" : ""}</small></div>
+        <div class="v">${E(r.totale)}</div>
         <div style="grid-column:1/-1;height:4px;background:var(--heat-0);border-radius:2px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${(r.totale / max * 100).toFixed(1)}%;background:var(--series-2)"></div></div>
       </div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="pmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessun fornitore</div>`;
     const m = $("#pmore");
@@ -774,7 +789,6 @@ async function openFornitoreRic(key) {
     const f = d.fatture;
     if (!f.length) { openSheet(`<div class="empty">Nessuna fattura</div>`); return; }
     const tot = f.reduce((s, r) => s + r.totale, 0);
-    const impTot = f.reduce((s, r) => s + (r.imponibile || 0), 0);
     const max = Math.max(1, ...d.anni.map((a) => a.totale));
     const follow = await followToggleHtml(key);
     openSheet(`<h3>${esc(f[0].nome)}</h3>
@@ -782,8 +796,8 @@ async function openFornitoreRic(key) {
       ${follow}
       <div class="minibars">${d.anni.map((a) => `<div style="height:${Math.max(2, a.totale / max * 100)}%;background:var(--series-2)"><b>${moneyTick(a.totale)}</b><span>${a.anno}</span></div>`).join("")}</div>
       <div style="height:22px"></div>
-      <table>${f.map((r) => `<tr><td>n. ${esc(r.numdoc)}<br><small style="color:var(--text-3)">${esc(fmtDay(r.datadoc, { year: true }))}${r.tipo !== "Fattura" ? " · nota di credito" : ""}</small></td><td class="n">${E2(r.totale)}<br><small style="color:var(--text-3)">${r.imponibile != null ? `${E2(r.imponibile)} imp.` : "imp. n.d."}</small></td></tr>`).join("")}
-      <tr class="tot"><td>Totale IVA inclusa</td><td class="n">${E2(tot)}<br><small style="color:var(--text-3);font-weight:500">${E2(impTot)} imp.${f.some((r) => r.imponibile == null) ? "*" : ""}</small></td></tr></table>`);
+      <table>${f.map((r) => `<tr><td>n. ${esc(r.numdoc)}<br><small style="color:var(--text-3)">${esc(fmtDay(r.datadoc, { year: true }))}${r.tipo !== "Fattura" ? " · nota di credito" : ""}</small></td><td class="n">${E2(r.totale)}<br><small style="color:var(--text-3)"></small></td></tr>`).join("")}
+      <tr class="tot"><td>Totale IVA inclusa</td><td class="n">${E2(tot)}</td></tr></table>`);
     bindFollow(key);
   } catch (err) {
     openSheet(`<div class="err">${esc(err.message)}</div>`);
@@ -810,8 +824,8 @@ async function openCliente(key) {
       <div class="meta">${f[0].piva ? `P.IVA / CF ${esc(f[0].piva)} · ` : ""}${N(f.length)} documenti dal ${esc(fmtDay(f[f.length - 1].datadoc, { weekday: false, year: true }))} · in tutto <b>${E(tot)}</b></div>
       <div class="minibars">${d.anni.map((a) => `<div style="height:${Math.max(2, a.totale / max * 100)}%"><b>${moneyTick(a.totale)}</b><span>${a.anno}</span></div>`).join("")}</div>
       <div style="height:22px"></div>
-      <table>${f.map((r) => `<tr><td>n. ${esc(r.numdoc)}<br><small style="color:var(--text-3)">${esc(fmtDay(r.datadoc, { year: true }))}${r.tipo !== "Fattura" ? " · nota di credito" : ""}</small></td><td class="n">${E2(r.totale)}<br><small style="color:var(--text-3)">${E2(r.imponibile)} imp.${r.imponibile_stimato ? "*" : ""}</small></td></tr>`).join("")}
-      <tr class="tot"><td>Totale IVA inclusa</td><td class="n">${E2(tot)}<br><small style="color:var(--text-3);font-weight:500">${E2(f.reduce((s, r) => s + r.imponibile, 0))} imp.</small></td></tr></table>`);
+      <table>${f.map((r) => `<tr><td>n. ${esc(r.numdoc)}<br><small style="color:var(--text-3)">${esc(fmtDay(r.datadoc, { year: true }))}${r.tipo !== "Fattura" ? " · nota di credito" : ""}</small></td><td class="n">${E2(r.totale)}</td></tr>`).join("")}
+      <tr class="tot"><td>Totale IVA inclusa</td><td class="n">${E2(tot)}</td></tr></table>`);
   } catch (err) {
     openSheet(`<div class="err">${esc(err.message)}</div>`);
   }
@@ -834,7 +848,7 @@ async function openFornitore(id, nome) {
     const max = Math.max(1, ...d.anni.map((a) => (useSdi ? a.sdi : a.registrate)));
     const fattRow = (r, reg) => `<tr><td>n. ${esc(r.numdoc || "—")}<br><small style="color:var(--text-3)">${esc(fmtDay(reg ? r.data : r.datadoc, { year: true }))}${reg ? ` · ${esc(r.pagamento || "")}` : ""}</small>
       ${reg ? (r.saldato === 0 && r.dasaldare > 0 ? '<span class="tag warn">da saldare</span>' : "") : (r.registrata ? '<span class="tag">registrata</span>' : "")}</td>
-      <td class="n">${E2(r.tot)}${r.netto != null ? `<br><small style="color:var(--text-3)">${E2(r.netto)} imp.</small>` : ""}</td></tr>`;
+      <td class="n">${E2(r.tot)}</td></tr>`;
     openSheet(`<h3>${esc(d.nome || "Fornitore")}</h3>
       <div class="meta">${an.piva ? `P.IVA ${esc(an.piva)}` : an.cf ? `CF ${esc(an.cf)}` : ""}${an.citta ? ` · ${esc(an.citta)}` : ""}<br>
         ${useSdi ? `${N(d.sdi.length)} fatture ricevute dallo SdI per <b>${E(sdiTot)}</b> · ` : ""}${N(d.registrate.length)} registrate in Easyfatt per <b>${E(regTot)}</b>
@@ -887,7 +901,7 @@ async function viewVendite(v, alive) {
     $("#vlist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, limit).map((r) => `<div class="li click prod-row" data-p="${esc(r.k)}">
       <div class="t">${esc(r.k)}</div>
       <div class="s">${dec1.format(r.qta)} pz${r.prezzo_medio ? ` · ${E2(r.prezzo_medio)} cad.` : ""} · ${esc(r.categoria)}</div>
-      <div class="v">${E2(r.totale)}<small>${E2(r.netto)} imp.</small></div>
+      <div class="v">${E2(r.totale)}</div>
       <div style="grid-column:1/-1;height:4px;background:var(--heat-0);border-radius:2px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${(Math.abs(r.totale) / max * 100).toFixed(1)}%;background:var(--series-1)"></div></div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="vmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessun prodotto</div>`;
     const m = $("#vmore");
     if (m) m.onclick = () => renderProd(5000);
@@ -898,7 +912,7 @@ async function viewVendite(v, alive) {
     $("#vclist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, limit).map((r) => `<div class="li click" data-doc="${r.iddoc}">
       <div class="t">${esc(r.cliente || "Senza nome")}${r.canale === "Eventi" ? '<span class="tag">evento</span>' : ""}</div>
       <div class="s">${dal === al ? "" : esc(fmtDay(r.giorno, { weekday: "short" })) + " · "}${r.ts ? hhmm(r.ts) : "senza orario"} · ${esc(r.pagamento)}${perCop(r)} · n. ${esc(r.num)}</div>
-      <div class="v">${E2(r.tot)}<small>${E2(r.netto)} imp.</small>${perCopV(r)}</div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="vcmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessun conto</div>`;
+      <div class="v">${E2(r.tot)}${perCopV(r)}</div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="vcmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessun conto</div>`;
     const m = $("#vcmore");
     if (m) m.onclick = () => renderConti(10000);
   };
@@ -923,7 +937,7 @@ async function viewVendite(v, alive) {
       options: { maintainAspectRatio: false, scales: { y: { ...gridY, beginAtZero: true, ticks: { ...gridY.ticks, callback: moneyTick } }, x: noGridX },
         plugins: { tooltip: { callbacks: {
           title: (it) => { const r = d.serie[it[0].dataIndex]; return g === "hour" ? `ore ${String(r.b).padStart(2, "0")}:00` : g === "month" ? parse(r.b).toLocaleDateString("it-IT", { month: "long", year: "numeric" }) : g === "week" ? `settimana dal ${fmtDay(r.b, { weekday: false })}` : fmtDay(r.b, { weekday: "long" }); },
-          label: (c) => { const r = d.serie[c.dataIndex]; return [` ${E(r.totale)} (${E(r.netto)} imp.)`, ` ${plural(r.conti, "conto", "conti")}`]; },
+          label: (c) => { const r = d.serie[c.dataIndex]; return [` ${E(r.totale)}`, ` ${plural(r.conti, "conto", "conti")}`]; },
         } } } },
     });
   }
@@ -1048,7 +1062,7 @@ async function viewAltro(v, alive) {
   <div class="card pad0" id="qres"><div class="empty">Scrivi per cercare, oppure lascia vuoto e premi invio per vedere tutti i conti del periodo.</div></div>
 
   ${sec("Eventi e ricorrenze", `${d.eventi.length} nel periodo`)}
-  <div class="card pad0"><div class="list">${d.eventi.map((r) => `<div class="li click" data-doc="${r.iddoc}"><div class="t">${esc(r.cliente.replace(/^z ?- ?/i, ""))}</div><div class="s">${esc(fmtDay(r.giorno, { year: true }))}${r.coperti ? ` · ${N(r.coperti)} persone` : ""}${r.coperti ? ` · ${E2(r.tot / r.coperti)} a persona` : ""}</div><div class="v">${E(r.tot)}<small>${E(r.netto)} imp.</small></div></div>`).join("") || '<div class="empty">Nessun evento nel periodo</div>'}</div></div>
+  <div class="card pad0"><div class="list">${d.eventi.map((r) => `<div class="li click" data-doc="${r.iddoc}"><div class="t">${esc(r.cliente.replace(/^z ?- ?/i, ""))}</div><div class="s">${esc(fmtDay(r.giorno, { year: true }))}${r.coperti ? ` · ${N(r.coperti)} persone` : ""}${r.coperti ? ` · ${E2(r.tot / r.coperti)} a persona` : ""}</div><div class="v">${E(r.tot)}</div></div>`).join("") || '<div class="empty">Nessun evento nel periodo</div>'}</div></div>
   <p class="note">Sono eventi i conti intestati a un nome che inizia con “Z -”, come fate già in Easyfatt.</p>
 
   ${d.camere.length ? `${sec("Camere", "incasso per mese")}<div class="card"><div class="chart-box small"><canvas id="cCamere"></canvas></div></div>` : ""}
@@ -1105,7 +1119,7 @@ function contiListWithDay(rows) {
   return `<div class="list">${rows.map((r) => `<div class="li click" data-doc="${r.iddoc}">
     <div class="t">${esc(r.cliente || "Senza nome")}</div>
     <div class="s">${esc(fmtDay(r.giorno, { year: true }))}${r.ts ? " · " + hhmm(r.ts) : ""} · ${esc(r.pagamento)}${perCop(r)}</div>
-    <div class="v">${E2(r.tot)}${r.netto != null ? `<small>${E2(r.netto)} imp.</small>` : ""}${perCopV(r)}</div></div>`).join("")}</div>${rows.length >= 200 ? '<div class="empty">Mostro i 200 conti più recenti: restringi la ricerca o il periodo.</div>' : ""}`;
+    <div class="v">${E2(r.tot)}${perCopV(r)}</div></div>`).join("")}</div>${rows.length >= 200 ? '<div class="empty">Mostro i 200 conti più recenti: restringi la ricerca o il periodo.</div>' : ""}`;
 }
 
 

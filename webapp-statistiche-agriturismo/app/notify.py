@@ -347,7 +347,7 @@ def check_riepilogo(now):
             return  # archivio non ancora arrivato: se resta fermo scatta l'avviso «dati non aggiornati»
         body_ = "Nessun conto registrato: giorno di chiusura."
     else:
-        parts = [f"Incasso {eur(k['incasso'])} ({eur(k['netto'])} imp.)", f"{k['conti']} conti"]
+        parts = [f"Incasso {eur(k['incasso'])}", f"{k['conti']} conti"]
         if k["coperti"]:
             parts.append(f"{int(k['coperti'])} coperti")
         if k["pranzo"] and k["cena"]:
