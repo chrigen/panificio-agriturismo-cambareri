@@ -6,5 +6,6 @@
   "1.8.4": "Oggi più pulito: tolto il confronto con lo stesso giorno della settimana scorsa, incasso in alto con i centesimi, e i coperti dei conti senza orario sono indicati a parte.",
   "1.8.5": "I conti senza orario di stampa ora contano nella cena (a pranzo il conto si stampa sempre): coperti e incassi di pranzo e cena tornano col totale.",
   "1.9.0": "Tolto l'imponibile da tutta l'app. Nuovo «Riepilogo IVA» in fondo ad Andamento: IVA delle vendite al banco, delle fatture emesse e delle fatture ricevute, con il saldo e il dettaglio mese per mese del periodo scelto.",
-  "1.9.1": "Oggi: l'incasso della giornata è mostrato da solo, senza confronti con media o anno prima."
+  "1.9.1": "Oggi: l'incasso della giornata è mostrato da solo, senza confronti con media o anno prima.",
+  "1.9.2": "Andamento e Oggi: ogni riquadro dice con cosa si confronta (es. «−16% vs 1257 nel 2025») e sotto l'incasso ci sono le date esatte del periodo di confronto. Tolto il riquadro Imponibile, aggiunto «Coperti al giorno»."
 }

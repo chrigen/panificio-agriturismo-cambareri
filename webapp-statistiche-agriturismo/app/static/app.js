@@ -336,10 +336,10 @@ async function viewOggi(v, alive) {
 
   ${sec("Il mese e l'anno", "rispetto allo stesso periodo dell'anno prima")}
   <div class="tiles">
-    ${tile(`Da inizio ${MESI[parse(d.giorno).getMonth()]}`, E(d.mtd.incasso) + imp(d.mtd.netto), delta(d.mtd.incasso, d.mtd_prev.incasso, { money: true }))}
-    ${tile(`Da inizio ${parse(d.giorno).getFullYear()}`, E(d.ytd.incasso) + imp(d.ytd.netto), delta(d.ytd.incasso, d.ytd_prev.incasso, { money: true }))}
-    ${tile("Coperti del mese", N(d.mtd.coperti), delta(d.mtd.coperti, d.mtd_prev.coperti))}
-    ${tile("Coperti dell'anno", N(d.ytd.coperti), delta(d.ytd.coperti, d.ytd_prev.coperti))}
+    ${tile(`Da inizio ${MESI[parse(d.giorno).getMonth()]}`, E(d.mtd.incasso), `${delta(d.mtd.incasso, d.mtd_prev.incasso)}<span class="was"> vs ${E(d.mtd_prev.incasso)} nel ${parse(d.giorno).getFullYear() - 1}</span>`)}
+    ${tile(`Da inizio ${parse(d.giorno).getFullYear()}`, E(d.ytd.incasso), `${delta(d.ytd.incasso, d.ytd_prev.incasso)}<span class="was"> vs ${E(d.ytd_prev.incasso)} nel ${parse(d.giorno).getFullYear() - 1}</span>`)}
+    ${tile("Coperti del mese", N(d.mtd.coperti), `${delta(d.mtd.coperti, d.mtd_prev.coperti)}<span class="was"> vs ${N(d.mtd_prev.coperti)} nel ${parse(d.giorno).getFullYear() - 1}</span>`)}
+    ${tile("Coperti dell'anno", N(d.ytd.coperti), `${delta(d.ytd.coperti, d.ytd_prev.coperti)}<span class="was"> vs ${N(d.ytd_prev.coperti)} nel ${parse(d.giorno).getFullYear() - 1}</span>`)}
   </div>
 
   ${d.orari.length ? `${sec("Conti chiusi per ora")}<div class="card"><div class="chart-box small"><canvas id="cOre"></canvas></div></div>` : ""}
@@ -397,22 +397,28 @@ async function viewAndamento(v, alive) {
   if (!alive()) return;
   destroyCharts(); serieChart = null;
   const c = d.kpi.cur, p = d.kpi.prev;
-  const vs = (a, b, o) => delta(a, b, o);
+  // ogni riquadro dice con cosa si confronta: valore dell'anno prima e anno
+  const pd = parse(d.kpi.prev_dal), pa = parse(d.kpi.prev_al);
+  const annoPrima = pd.getFullYear() === pa.getFullYear() ? String(pd.getFullYear()) : `${pd.getFullYear()}/${String(pa.getFullYear()).slice(2)}`;
+  const fmtR = (x) => `${x.getDate()} ${MESI[x.getMonth()]}`;
+  const prevLabel = `${fmtR(pd)} – ${fmtR(pa)} ${pa.getFullYear()}`;
+  const vs = (a, b, o = {}) => `${delta(a, b, { ...o, money: false })}<span class="was"> vs ${(o.fmt || N)(b)} nel ${annoPrima}</span>`;
+  const copGiorno = (k) => (k.giorni ? k.coperti / k.giorni : 0);
   v.innerHTML = `
   <div class="card hero">
     <div class="label">Incasso del periodo, IVA inclusa</div>
     <div class="big">${E(c.incasso)} ${imp(c.netto)}</div>
-    <div class="deltas"><span>${vs(c.incasso, p.incasso, { money: true })} vs anno prima</span><span>${E(p.incasso)} l'anno prima</span></div>
+    <div class="deltas"><span>${delta(c.incasso, p.incasso, { money: true })} vs ${E(p.incasso)} nel ${annoPrima}</span><span>confronto con ${prevLabel}${(al && parse(al) - parse(dal) <= 31 * 864e5) ? ", stessi giorni della settimana" : ""}</span></div>
   </div>
   <div class="tiles four">
     ${tile("Coperti", N(c.coperti), vs(c.coperti, p.coperti))}
     ${tile("Conti", N(c.conti), vs(c.conti, p.conti))}
-    ${tile("Scontrino medio", E(c.scontrino_medio), vs(c.scontrino_medio, p.scontrino_medio))}
-    ${tile("Spesa per coperto", E2(c.per_coperto), vs(c.per_coperto, p.per_coperto))}
-    ${tile("Media al giorno", E(c.media_giorno), vs(c.media_giorno, p.media_giorno))}
-    ${tile("Giorni con vendite", N(c.giorni), `${N(p.giorni)} l'anno prima`)}
+    ${tile("Scontrino medio", E(c.scontrino_medio), vs(c.scontrino_medio, p.scontrino_medio, { fmt: E }))}
+    ${tile("Spesa per coperto", E2(c.per_coperto), vs(c.per_coperto, p.per_coperto, { fmt: E2 }))}
+    ${tile("Media al giorno", E(c.media_giorno), vs(c.media_giorno, p.media_giorno, { fmt: E }))}
+    ${tile("Coperti al giorno", N(Math.round(copGiorno(c))), vs(copGiorno(c), copGiorno(p), { fmt: (x) => N(Math.round(x)) }))}
+    ${tile("Giorni con vendite", N(c.giorni), `<span class="was">${N(p.giorni)} nel ${annoPrima}</span>`)}
     ${tile("Pizze", N(c.pizze), vs(c.pizze, p.pizze))}
-    ${tile("Imponibile", E(c.netto), vs(c.netto, p.netto))}
   </div>
 
   ${sec("Andamento", { day: "per giorno", week: "per settimana", month: "per mese" }[d.serie.granularity])}
