@@ -316,13 +316,14 @@ async function viewOggi(v, alive) {
   const dow = GIORNI[(parse(d.giorno).getDay() || 7)].toLowerCase();
   const nothing = !k.conti;
   const rp = d.ripartizione;
+  const copOff = d.riduzioni ? Math.round((d.riduzioni.omaggi.coperti || 0) + (d.riduzioni.sconti.coperti || 0)) : 0;
   // anno prima, stesso giorno: periodo e valore accanto alla variazione
   const pg = parse(d.prev_giorno || d.giorno);
   const fmtPg = `${pg.getDate()} ${MESI[pg.getMonth()]} ${pg.getFullYear()}`;
   const prevLine = (dl, txt) => `${dl}<span class="was prevline">${txt}</span>`;
   v.innerHTML = `
   <div class="card hero" data-govendite="prodotti">
-    <div class="label">Incasso della giornata, IVA inclusa</div>
+    <div class="label">Incasso pagante della giornata, IVA inclusa</div>
     <div class="big">${E2(k.incasso)} ${k.incasso ? imp2(k.netto) : ""}</div>
     ${payBox(d.pagamenti, d.riduzioni, k.incasso)}
     <div class="deltas">
@@ -330,7 +331,7 @@ async function viewOggi(v, alive) {
     </div>
   </div>
   <div class="tiles" data-govendite="conti">
-    ${tile("Coperti", N(k.coperti), rp && (rp.pizzeria.coperti || rp.ristorante.coperti) ? `${N(rp.ristorante.coperti)} ristorante · ${N(rp.pizzeria.coperti)} pizzeria` : "")}
+    ${tile("Coperti", N(k.coperti), `${rp && (rp.pizzeria.coperti || rp.ristorante.coperti) ? `${N(rp.ristorante.coperti)} ristorante · ${N(rp.pizzeria.coperti)} pizzeria` : ""}${copOff ? `<span class="was prevline" style="color:var(--bad)">+ ${plural(copOff, "coperto offerto", "coperti offerti")} non conteggiati</span>` : ""}`)}
     ${tile("Conti", N(k.conti))}
     ${tile("Scontrino medio", E2(k.scontrino_medio))}
     ${tile("Spesa per coperto", E2(k.per_coperto))}
@@ -519,7 +520,7 @@ async function viewAndamento(v, alive) {
   const copGiorno = (k) => (k.giorni ? k.coperti / k.giorni : 0);
   v.innerHTML = `
   <div class="card hero">
-    <div class="label">Incasso al banco del periodo, IVA inclusa (ditte escluse)</div>
+    <div class="label">Incasso pagante al banco del periodo, IVA inclusa (ditte escluse)</div>
     <div class="big">${E(c.incasso)} ${imp(c.netto)}</div>
     ${payBox(d.pagamenti, d.riduzioni, c.incasso)}
     <div class="deltas"><span>${delta(c.incasso, p.incasso, { money: true })} vs ${E(p.incasso)} nel ${annoPrima}</span><span>confronto con ${prevLabel}${(al && parse(al) - parse(dal) <= 31 * 864e5) ? ", stessi giorni della settimana" : ""}</span></div>

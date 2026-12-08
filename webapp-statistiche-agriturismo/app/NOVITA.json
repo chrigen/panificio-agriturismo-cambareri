@@ -14,5 +14,6 @@
   "2.1.1": "Sotto l'incasso la riga degli offerti ora dice chiaramente «non conteggiati nell'incasso».",
   "2.1.2": "Sotto gli offerti c'è una riga a parte: «Hai omaggiato il X,X% dell'incasso».",
   "2.2.0": "Vendite › Riepilogo per categoria: Tavoli (coperti e incasso di pizzeria e ristorante, con la divisione forfettaria e il totale esatto), Eventi privati (per tipo e uno per uno: adulti, bambini, menù, pizzeria/ristorante, a persona) e Camere privati (per camera, con mezza pensione e consumi).",
-  "2.3.0": "Omaggi, sconti e arrotondamenti: i conti offerti azzerati con uno sconto ora mostrano quanto valevano e contano negli sconti; le righe negative (sconto, arrotondamenti) sono gli arrotondamenti del conto, con il totale per giornata. Li vedi sotto l'incasso in Oggi, Vendite e Andamento (con la tabella giorno per giorno), e nel riepilogo del mattino. In Vendite › Elenco conti ci sono anche i conti offerti e a zero, che puoi aprire (cerca «offerto»)."
+  "2.3.0": "Omaggi, sconti e arrotondamenti: i conti offerti azzerati con uno sconto ora mostrano quanto valevano e contano negli sconti; le righe negative (sconto, arrotondamenti) sono gli arrotondamenti del conto, con il totale per giornata. Li vedi sotto l'incasso in Oggi, Vendite e Andamento (con la tabella giorno per giorno), e nel riepilogo del mattino. In Vendite › Elenco conti ci sono anche i conti offerti e a zero, che puoi aprire (cerca «offerto»).",
+  "2.3.1": "L'incasso ora si chiama «Incasso pagante»; nel riquadro Coperti vedi anche i coperti dei conti offerti, non conteggiati."
 }
