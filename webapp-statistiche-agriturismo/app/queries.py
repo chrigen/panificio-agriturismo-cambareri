@@ -129,13 +129,17 @@ def kpi(db, dal, al):
            COALESCE(sum(tot) FILTER (WHERE servizio = 'n.d.'), 0) AS nd,
            COALESCE(sum(c.coperti) FILTER (WHERE servizio = 'Pranzo'), 0) AS coperti_pranzo,
            COALESCE(sum(c.coperti) FILTER (WHERE servizio = 'Cena'), 0) AS coperti_cena,
+           count(*) FILTER (WHERE c.coperti > 0) AS tavoli_cop,
+           COALESCE(sum(tot) FILTER (WHERE c.coperti > 0), 0) AS incasso_cop,
            (SELECT COALESCE(sum(qta), 0) FROM righe WHERE categoria = 'Pizze') AS pizze
     FROM sel LEFT JOIN cop c USING (iddoc)
     """
     row = db.one(sql, {"dal": dal, "al": al})
     k = dict(row)
     k["scontrino_medio"] = k["incasso"] / k["conti"] if k["conti"] else None
-    k["per_coperto"] = k["incasso"] / k["coperti"] if k["coperti"] else None
+    # media a tavolo e spesa per coperto: solo i conti con coperto (niente asporto, camere senza coperto…)
+    k["media_tavolo"] = k["incasso_cop"] / k["tavoli_cop"] if k["tavoli_cop"] else None
+    k["per_coperto"] = k["incasso_cop"] / k["coperti"] if k["coperti"] else None
     k["media_giorno"] = k["incasso"] / k["giorni"] if k["giorni"] else None
     return k
 

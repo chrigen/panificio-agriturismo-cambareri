@@ -317,6 +317,7 @@ async function viewOggi(v, alive) {
   const nothing = !k.conti;
   const rp = d.ripartizione;
   const copOff = d.riduzioni && d.riduzioni.offerti ? Math.round(d.riduzioni.offerti.coperti || 0) : 0;
+  const contiOff = d.riduzioni && d.riduzioni.offerti ? d.riduzioni.offerti.conti || 0 : 0;
   // anno prima, stesso giorno: periodo e valore accanto alla variazione
   const pg = parse(d.prev_giorno || d.giorno);
   const fmtPg = `${pg.getDate()} ${MESI[pg.getMonth()]} ${pg.getFullYear()}`;
@@ -333,8 +334,8 @@ async function viewOggi(v, alive) {
   </div>
   <div class="tiles" data-govendite="conti">
     ${tile("Coperti", N(k.coperti), `${rp && (rp.pizzeria.coperti || rp.ristorante.coperti) ? `${N(rp.ristorante.coperti)} ristorante · ${N(rp.pizzeria.coperti)} pizzeria` : ""}${copOff ? `<span class="was prevline" style="color:var(--bad)">+ ${plural(copOff, "coperto offerto", "coperti offerti")} non conteggiati</span>` : ""}`)}
-    ${tile("Conti", N(k.conti))}
-    ${tile("Scontrino medio", E2(k.scontrino_medio))}
+    ${tile("Conti", N(k.conti), contiOff ? `<span class="was prevline" style="color:var(--bad)">+ ${plural(contiOff, "conto offerto", "conti offerti")} non conteggiati</span>` : "")}
+    ${tile("Media a tavolo", E2(k.media_tavolo), k.tavoli_cop ? `su ${plural(k.tavoli_cop, "tavolo", "tavoli")} con coperto` : "")}
     ${tile("Spesa per coperto", E2(k.per_coperto))}
   </div>
   <div class="split" data-govendite="conti">
@@ -537,7 +538,7 @@ async function viewAndamento(v, alive) {
   <div class="tiles four">
     ${tile("Coperti", N(c.coperti), vs(c.coperti, p.coperti))}
     ${tile("Conti", N(c.conti), vs(c.conti, p.conti))}
-    ${tile("Scontrino medio", E(c.scontrino_medio), vs(c.scontrino_medio, p.scontrino_medio, { fmt: E }))}
+    ${tile("Media a tavolo", E(c.media_tavolo), vs(c.media_tavolo, p.media_tavolo, { fmt: E }))}
     ${tile("Spesa per coperto", E2(c.per_coperto), vs(c.per_coperto, p.per_coperto, { fmt: E2 }))}
     ${tile("Media al giorno", E(c.media_giorno), vs(c.media_giorno, p.media_giorno, { fmt: E }))}
     ${tile("Coperti al giorno", N(Math.round(copGiorno(c))), vs(copGiorno(c), copGiorno(p), { fmt: (x) => N(Math.round(x)) }))}
@@ -1010,7 +1011,7 @@ async function viewVendite(v, alive) {
   <div class="card hero">
     <div class="label">Venduto pagante al banco ${esc(periodLabel())}, IVA inclusa</div>
     <div class="big">${E(k.incasso)} ${k.incasso ? imp(k.netto) : ""}</div>
-    <div class="deltas"><span>${plural(k.conti, "conto", "conti")}</span><span>${N(k.coperti)} coperti</span><span>scontrino medio ${E(k.scontrino_medio)}</span>${k.coperti ? `<span>${E2(k.per_coperto)} a coperto</span>` : ""}</div>
+    <div class="deltas"><span>${plural(k.conti, "conto", "conti")}</span><span>${N(k.coperti)} coperti</span><span>media a tavolo ${E(k.media_tavolo)}</span>${k.coperti ? `<span>${E2(k.per_coperto)} a coperto</span>` : ""}</div>
     ${alPosto(d.riduzioni, k.incasso)}
     ${payBox(null, d.riduzioni, k.incasso)}
   </div>
