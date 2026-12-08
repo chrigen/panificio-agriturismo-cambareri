@@ -943,6 +943,9 @@ def riduzioni(db, dal, al):
         g["arrotondamenti"] += r["tot"]
     for d in (om, sc, ar):
         d["tot"] = round(d["tot"], 2)
-    return {"omaggi": om, "sconti": sc, "arrotondamenti": ar,
+    offerti_tot = {"conti": len(off), "tot": round(sum(r["lordo"] for r in off), 2), "coperti": sum(r["coperti"] for r in off)}
+    for g in giorni.values():
+        g["offerti"] = round(g["omaggi"] + g["sconti"], 2)
+    return {"offerti": offerti_tot, "omaggi": om, "sconti": sc, "arrotondamenti": ar,
             "per_giorno": sorted(giorni.values(), key=lambda x: x["giorno"], reverse=True),
             "conti_offerti": off[:1000]}

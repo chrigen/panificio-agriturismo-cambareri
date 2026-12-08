@@ -352,10 +352,8 @@ def check_riepilogo(now):
             parts.append(f"{int(k['coperti'])} coperti")
         if k["pranzo"] and k["cena"]:
             parts.append(f"pranzo {eur(k['pranzo'])}, cena {eur(k['cena'])}")
-        if off["omaggi"]["tot"]:
-            parts.append(f"omaggi {eur(off['omaggi']['tot'])}")
-        if off["sconti"]["tot"]:
-            parts.append(f"sconti {eur(off['sconti']['tot'])}")
+        if off["offerti"]["tot"]:
+            parts.append(f"conti offerti {eur(off['offerti']['tot'])}")
         if off["arrotondamenti"]["tot"]:
             parts.append(f"arrotondamenti {eur(off['arrotondamenti']['tot'])}")
         body_ = " · ".join(parts)
