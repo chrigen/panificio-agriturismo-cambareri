@@ -324,6 +324,7 @@ async function viewOggi(v, alive) {
   <div class="card hero" data-govendite="prodotti">
     <div class="label">Incasso della giornata, IVA inclusa</div>
     <div class="big">${E2(k.incasso)} ${k.incasso ? imp2(k.netto) : ""}</div>
+    ${payBox(d.pagamenti, d.offerti, k.incasso)}
     <div class="deltas">
       ${nothing ? "<span>Nessun conto registrato in questo giorno.</span>" : ""}
     </div>
@@ -380,6 +381,15 @@ async function viewOggi(v, alive) {
 }
 
 // ------------------------------------------------------------ pagina: Andamento
+// incasso diviso per pagamento + nota dei conti offerti (che non sono nell'incasso)
+function payBox(pag, off, incasso) {
+  const righe = (pag || []).filter((r) => Math.abs(r.incasso) >= 0.005);
+  const o = off && off.conti ? off : null;
+  if (!righe.length && !o) return "";
+  return `<div class="paybox">${righe.map((r) => `<div><span>${esc(r.k)}</span><b>${E2(r.incasso)}</b></div>`).join("")}
+    ${o ? `<div class="off"><span>Offerti, non incassati: ${plural(o.conti, "conto", "conti")}${o.coperti ? ` · ${plural(o.coperti, "coperto", "coperti")}` : ""}</span><b>${E2(o.tot)}${incasso ? ` · ${new Intl.NumberFormat("it-IT", { style: "percent", maximumFractionDigits: 1 }).format(o.tot / incasso)}` : ""}</b></div>` : ""}</div>`;
+}
+
 // da dove arriva l'incasso: ristorante, pizzeria, eventi, camere (+ ditte a parte)
 function ripHtml(rp, { compatto = false } = {}) {
   if (!rp) return "";
@@ -449,6 +459,7 @@ async function viewAndamento(v, alive) {
   <div class="card hero">
     <div class="label">Incasso al banco del periodo, IVA inclusa (ditte escluse)</div>
     <div class="big">${E(c.incasso)} ${imp(c.netto)}</div>
+    ${payBox(d.pagamenti, d.offerti, c.incasso)}
     <div class="deltas"><span>${delta(c.incasso, p.incasso, { money: true })} vs ${E(p.incasso)} nel ${annoPrima}</span><span>confronto con ${prevLabel}${(al && parse(al) - parse(dal) <= 31 * 864e5) ? ", stessi giorni della settimana" : ""}</span></div>
   </div>
   <div class="tiles four">

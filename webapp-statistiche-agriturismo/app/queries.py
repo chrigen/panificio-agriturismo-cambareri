@@ -19,7 +19,10 @@ DITTA_COND = r"""(btrim(COALESCE(d.anagr_nome, '')) ~* '^z ?- ?ditta'
        OR (COALESCE(d.note, '') || ' ' || COALESCE(d.noteinterne, '')) ~* '\mditta\M'
        OR EXISTS (SELECT 1 FROM easyfatt.tdocrighe x WHERE x.iddoc = d.iddoc AND x."desc" ~* 'operai'))"""
 
-DOCS = """
+def _docs(offerti=False):
+    """Conti al banco. offerti=False: le vendite vere (senza ditte e senza conti «OFFERTO»);
+    offerti=True: solo i conti offerti (non incassati), per mostrarli a parte."""
+    return """
 docs AS (
   SELECT d.iddoc, d.num, d.data, d.dataorastampa AS ts,
          COALESCE(d.totdoc, 0)::float8 AS tot,
@@ -31,7 +34,9 @@ docs AS (
               WHEN extract(hour FROM d.dataorastampa) >= 5 AND extract(hour FROM d.dataorastampa) < 17 THEN 'Pranzo'
               ELSE 'Cena' END AS servizio,
          btrim(COALESCE(d.anagr_nome, '')) AS cliente,
-         COALESCE(NULLIF(btrim(d.pagamento), ''), 'Non indicato') AS pagamento,
+         CASE WHEN NULLIF(btrim(d.pagamento), '') IS NULL THEN 'Contanti'   -- senza pagamento = contanti (regola di Christian)
+              WHEN d.pagamento ~* 'carta|bancomat|pos' THEN 'Carta'
+              ELSE initcap(lower(btrim(d.pagamento))) END AS pagamento,
          CASE WHEN btrim(d.anagr_nome) ILIKE 'tavolo%%' THEN 'Tavoli'
               WHEN btrim(d.anagr_nome) ILIKE 'asporto%%' THEN 'Asporto'
               WHEN btrim(d.anagr_nome) ~* '^z ?-' THEN 'Eventi'
@@ -40,7 +45,12 @@ docs AS (
          COALESCE(d.pagam_importodasaldare, 0)::float8 AS dasaldare
   FROM easyfatt.tdoctestate d
   WHERE d.tipodoc = 'B' AND NOT """ + DITTA_COND + """
+    AND """ + ("" if offerti else "NOT ") + """(upper(btrim(COALESCE(d.pagamento, ''))) = 'OFFERTO')
 )"""
+
+
+DOCS = _docs()
+DOCS_OFFERTI = _docs(True)
 
 # righe dei conti selezionati in `sel`
 RIGHE = """
@@ -826,3 +836,11 @@ def ripartizione(db, dal, al):
                     "banco_n": sum(b["n"] for b in banco), "banco_tot": round(sum(b["tot"] for b in banco), 2),
                     "banco": banco[:30]}
     return res
+
+
+def offerti(db, dal, al):
+    """Conti chiusi come «OFFERTO»: fuori dall'incasso, contati a parte."""
+    r = db.one(with_(DOCS_OFFERTI, sel(), RIGHE, COPERTI) + """
+    SELECT count(*) AS conti, COALESCE(sum(tot), 0)::float8 AS tot, COALESCE(sum(c.coperti), 0)::float8 AS coperti
+    FROM sel LEFT JOIN cop c USING (iddoc)""", {"dal": dal, "al": al})
+    return r
