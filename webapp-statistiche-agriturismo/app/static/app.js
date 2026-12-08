@@ -231,6 +231,8 @@ const moneyTick = (v) => (Math.abs(v) >= 1000 ? `${dec1.format(v / 1000)}k` : in
 
 // ------------------------------------------------------------ componenti
 const tile = (label, val, sub = "") => `<div class="tile"><div class="label">${label}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
+const perCop = (r) => (r.coperti ? ` · ${N(r.coperti)} cop.` : "");
+const perCopV = (r) => (r.coperti ? `<small class="pc">${E2(r.tot / r.coperti)} a coperto</small>` : "");
 const sec = (title, hint = "") => `<div class="sec"><h2>${title}</h2>${hint ? `<span class="hint">${hint}</span>` : ""}</div>`;
 
 function hbars(rows, { name = "k", val = "incasso", prev = "prev_incasso", fmt = E, meta = null, click = null } = {}) {
@@ -256,8 +258,8 @@ function contiList(rows, { limit = 30 } = {}) {
   const id = "cl" + Math.random().toString(36).slice(2, 7);
   const item = (r) => `<div class="li click" data-doc="${r.iddoc}">
       <div class="t">${esc(r.cliente || "Senza nome")}${r.canale === "Eventi" ? '<span class="tag">evento</span>' : ""}${r.saldato === 0 && r.dasaldare > 0 ? '<span class="tag warn">da saldare</span>' : ""}</div>
-      <div class="s">${r.ts ? hhmm(r.ts) + " · " : ""}${esc(r.pagamento)}${r.coperti ? ` · ${N(r.coperti)} coperti` : ""} · n. ${esc(r.num)}</div>
-      <div class="v">${E2(r.tot)}${r.netto != null ? `<small>${E2(r.netto)} imp.</small>` : ""}</div></div>`;
+      <div class="s">${r.ts ? hhmm(r.ts) + " · " : ""}${esc(r.pagamento)}${perCop(r)} · n. ${esc(r.num)}</div>
+      <div class="v">${E2(r.tot)}${r.netto != null ? `<small>${E2(r.netto)} imp.</small>` : ""}${perCopV(r)}</div></div>`;
   setTimeout(() => {
     const box = document.getElementById(id);
     if (!box) return;
@@ -295,6 +297,15 @@ $("#sheetbg").onclick = closeSheet;
 $("#sheetclose").onclick = closeSheet;
 
 // ------------------------------------------------------------ pagina: Oggi
+// apre Vendite sul giorno indicato, sulla lista dei conti o dei prodotti
+function openVenditeGiorno(giorno, vista) {
+  state.venPreset = giorno === iso(new Date()) ? "oggi" : "custom";
+  state.venCustom = [giorno, giorno];
+  state.venCat = null;
+  state.venView = vista;
+  store.set("venView", vista);
+  go("vendite");
+}
 async function viewOggi(v, alive) {
   const d = await api("oggi", { giorno: state.giorno });
   if (!alive()) return;
@@ -305,7 +316,7 @@ async function viewOggi(v, alive) {
   const dow = GIORNI[(parse(d.giorno).getDay() || 7)].toLowerCase();
   const nothing = !k.conti;
   v.innerHTML = `
-  <div class="card hero">
+  <div class="card hero" data-govendite="prodotti">
     <div class="label">Incasso della giornata, IVA inclusa</div>
     <div class="big">${E(k.incasso)} ${k.incasso ? imp(k.netto) : ""}</div>
     <div class="deltas">
@@ -316,13 +327,13 @@ async function viewOggi(v, alive) {
       ${!nothing && ly.conti ? `<span>${delta(k.incasso, ly.incasso)} vs un anno fa</span>` : ""}
     </div>
   </div>
-  <div class="tiles">
+  <div class="tiles" data-govendite="conti">
     ${tile("Coperti", N(k.coperti), ws.conti ? delta(k.coperti, ws.coperti, { label: "vs sett. scorsa" }) : "stima")}
     ${tile("Conti", N(k.conti), ws.conti ? delta(k.conti, ws.conti, { label: "vs sett. scorsa" }) : "")}
     ${tile("Scontrino medio", E(k.scontrino_medio), ws.conti ? delta(k.scontrino_medio, ws.scontrino_medio, { label: "vs sett. scorsa" }) : "")}
     ${tile("Spesa per coperto", E2(k.per_coperto), ws.coperti ? delta(k.per_coperto, ws.per_coperto, { label: "vs sett. scorsa" }) : "")}
   </div>
-  <div class="split">
+  <div class="split" data-govendite="conti">
     ${tile("Pranzo", E(k.pranzo), `${N(k.coperti_pranzo)} coperti`)}
     ${tile("Cena", E(k.cena), `${N(k.coperti_cena)} coperti`)}
   </div>
@@ -345,6 +356,12 @@ async function viewOggi(v, alive) {
   ${sec("Conti della giornata", plural(k.conti, "conto", "conti"))}
   <div class="card pad0">${contiList(d.conti, { limit: 25 })}</div>
   ${versionLine()}`;
+  if (hasSec("vendite") && !nothing) {
+    v.querySelectorAll("[data-govendite]").forEach((el) => {
+      el.classList.add("golink");
+      el.onclick = () => openVenditeGiorno(d.giorno, el.dataset.govendite);
+    });
+  }
 
   if (d.orari.length) {
     const hours = [];
@@ -856,7 +873,7 @@ async function viewVendite(v, alive) {
   ${listSwitch("venView", [["prodotti", `Prodotti · ${N(d.prodotti.length)}`], ["conti", `Elenco conti · ${N(d.conti.length)}`]])}
   <div id="vProd" ${state.venView === "conti" ? "hidden" : ""}>
     <input class="search" id="vq" type="search" placeholder="Cerca un prodotto…" autocomplete="off">
-    <div class="chips" id="vcats" style="padding-top:0;margin-bottom:8px">${[[null, "Tutte", k.incasso], ...cats.map((c) => [c.k, c.k, c.totale])].map(([key, l, t]) => `<button class="chip ${state.venCat === key ? "on" : ""}" data-c="${esc(key ?? "")}">${esc(l)} · ${moneyTick(t || 0)}</button>`).join("")}</div>
+    <div class="chips" id="vcats" style="padding-top:0;margin-bottom:8px">${[[null, "Tutte", d.prodotti.length], ...cats.map((c) => [c.k, c.k, d.prodotti.filter((r) => r.categoria === c.k).length])].filter(([key, , n]) => !key || n).map(([key, l, n]) => `<button class="chip ${state.venCat === key ? "on" : ""}" data-c="${esc(key ?? "")}">${esc(l)} · ${N(n)}</button>`).join("")}</div>
     <div class="card pad0" id="vlist"></div>
     <p class="note">Tocca un prodotto per vedere in quali conti è stato venduto. <a href="#menu" id="toMenu">Analisi del menù</a>: matrice dei piatti e articoli mai venduti.</p>
   </div>
@@ -882,8 +899,8 @@ async function viewVendite(v, alive) {
     const rows = d.conti.filter((r) => !q || (r.cliente || "").toLowerCase().includes(q) || String(r.num) === q);
     $("#vclist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, limit).map((r) => `<div class="li click" data-doc="${r.iddoc}">
       <div class="t">${esc(r.cliente || "Senza nome")}${r.canale === "Eventi" ? '<span class="tag">evento</span>' : ""}</div>
-      <div class="s">${dal === al ? "" : esc(fmtDay(r.giorno, { weekday: "short" })) + " · "}${r.ts ? hhmm(r.ts) : "senza orario"} · ${esc(r.pagamento)}${r.coperti ? ` · ${N(r.coperti)} cop.` : ""} · n. ${esc(r.num)}</div>
-      <div class="v">${E2(r.tot)}<small>${E2(r.netto)} imp.</small></div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="vcmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessun conto</div>`;
+      <div class="s">${dal === al ? "" : esc(fmtDay(r.giorno, { weekday: "short" })) + " · "}${r.ts ? hhmm(r.ts) : "senza orario"} · ${esc(r.pagamento)}${perCop(r)} · n. ${esc(r.num)}</div>
+      <div class="v">${E2(r.tot)}<small>${E2(r.netto)} imp.</small>${perCopV(r)}</div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="vcmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessun conto</div>`;
     const m = $("#vcmore");
     if (m) m.onclick = () => renderConti(10000);
   };
@@ -1089,8 +1106,8 @@ function contiListWithDay(rows) {
   if (!rows.length) return `<div class="empty">Nessun conto trovato</div>`;
   return `<div class="list">${rows.map((r) => `<div class="li click" data-doc="${r.iddoc}">
     <div class="t">${esc(r.cliente || "Senza nome")}</div>
-    <div class="s">${esc(fmtDay(r.giorno, { year: true }))}${r.ts ? " · " + hhmm(r.ts) : ""} · ${esc(r.pagamento)}${r.coperti ? ` · ${N(r.coperti)} cop.` : ""}</div>
-    <div class="v">${E2(r.tot)}${r.netto != null ? `<small>${E2(r.netto)} imp.</small>` : ""}</div></div>`).join("")}</div>${rows.length >= 200 ? '<div class="empty">Mostro i 200 conti più recenti: restringi la ricerca o il periodo.</div>' : ""}`;
+    <div class="s">${esc(fmtDay(r.giorno, { year: true }))}${r.ts ? " · " + hhmm(r.ts) : ""} · ${esc(r.pagamento)}${perCop(r)}</div>
+    <div class="v">${E2(r.tot)}${r.netto != null ? `<small>${E2(r.netto)} imp.</small>` : ""}${perCopV(r)}</div></div>`).join("")}</div>${rows.length >= 200 ? '<div class="empty">Mostro i 200 conti più recenti: restringi la ricerca o il periodo.</div>' : ""}`;
 }
 
 
