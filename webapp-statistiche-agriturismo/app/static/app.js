@@ -315,7 +315,6 @@ async function viewOggi(v, alive) {
   const k = d.kpi, ws = d.settimana_scorsa, ly = d.anno_scorso, m = d.media_stesso_giorno;
   const dow = GIORNI[(parse(d.giorno).getDay() || 7)].toLowerCase();
   const nothing = !k.conti;
-  const copNd = (k.coperti || 0) - (k.coperti_pranzo || 0) - (k.coperti_cena || 0);
   v.innerHTML = `
   <div class="card hero" data-govendite="prodotti">
     <div class="label">Incasso della giornata, IVA inclusa</div>
@@ -328,7 +327,7 @@ async function viewOggi(v, alive) {
     </div>
   </div>
   <div class="tiles" data-govendite="conti">
-    ${tile("Coperti", N(k.coperti), copNd > 0 ? `${N(copNd)} senza orario` : "")}
+    ${tile("Coperti", N(k.coperti))}
     ${tile("Conti", N(k.conti))}
     ${tile("Scontrino medio", E2(k.scontrino_medio))}
     ${tile("Spesa per coperto", E2(k.per_coperto))}
@@ -337,7 +336,6 @@ async function viewOggi(v, alive) {
     ${tile("Pranzo", E(k.pranzo), `${N(k.coperti_pranzo)} coperti`)}
     ${tile("Cena", E(k.cena), `${N(k.coperti_cena)} coperti`)}
   </div>
-  ${k.nd ? `<p class="note">${E2(k.nd)}${copNd > 0 ? ` e ${plural(copNd, "coperto", "coperti")}` : ""} di conti senza orario di stampa: non si sa se pranzo o cena, ma sono nel totale.</p>` : ""}
 
   ${sec("Il mese e l'anno", "rispetto allo stesso periodo dell'anno prima")}
   <div class="tiles">

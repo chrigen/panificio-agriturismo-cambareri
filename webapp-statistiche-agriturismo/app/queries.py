@@ -5,7 +5,7 @@ Definizioni usate in tutta la webapp:
 - incasso          = totale documento IVA inclusa (totdoc)
 - giorno           = giornata di servizio: i conti chiusi fra mezzanotte e le 5
                      contano per la sera prima
-- servizio         = Pranzo se il conto è stampato fra le 5 e le 17, altrimenti Cena
+- servizio         = Pranzo se il conto è stampato fra le 5 e le 17, altrimenti Cena (anche i conti mai stampati: regola di Christian)
 - coperti (stima)  = per conto, il massimo fra le righe COPERTO e i menù a persona
 - canale           = Tavoli / Asporto / Eventi ("Z - ...") / Altri clienti
 - costi            = fatture fornitori registrate (tipodoc 'U', note di credito 'V'), imponibile
@@ -20,7 +20,7 @@ docs AS (
          CASE WHEN d.dataorastampa IS NOT NULL AND extract(hour FROM d.dataorastampa) < 5
                    AND d.dataorastampa::date = d.data
               THEN d.data - 1 ELSE d.data END AS giorno,
-         CASE WHEN d.dataorastampa IS NULL THEN 'n.d.'
+         CASE WHEN d.dataorastampa IS NULL THEN 'Cena'   -- a pranzo il conto si stampa sempre; senza stampa è cena
               WHEN extract(hour FROM d.dataorastampa) >= 5 AND extract(hour FROM d.dataorastampa) < 17 THEN 'Pranzo'
               ELSE 'Cena' END AS servizio,
          btrim(COALESCE(d.anagr_nome, '')) AS cliente,
