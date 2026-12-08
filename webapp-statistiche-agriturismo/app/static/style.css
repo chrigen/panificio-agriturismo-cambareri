@@ -317,3 +317,4 @@ table.ivat td.good { color: var(--good); }
 .paybox .off { color: var(--bad); font-size: 13.5px; margin-top: 2px; }
 .paybox .off b { font-weight: 600; white-space: nowrap; }
 .paybox .off small { display: block; font-size: 12px; opacity: .85; }
+.paybox .off.pct { margin-top: 0; } .paybox .off.pct b { font-weight: 700; }

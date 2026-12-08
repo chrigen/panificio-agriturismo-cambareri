@@ -387,7 +387,8 @@ function payBox(pag, off, incasso) {
   const o = off && off.conti ? off : null;
   if (!righe.length && !o) return "";
   return `<div class="paybox">${righe.map((r) => `<div><span>${esc(r.k)}</span><b>${E2(r.incasso)}</b></div>`).join("")}
-    ${o ? `<div class="off"><span>Offerti: ${plural(o.conti, "conto", "conti")}${o.coperti ? ` · ${plural(o.coperti, "coperto", "coperti")}` : ""}<small>non conteggiati nell'incasso</small></span><b>${E2(o.tot)}${incasso ? ` · ${new Intl.NumberFormat("it-IT", { style: "percent", maximumFractionDigits: 1 }).format(o.tot / incasso)}` : ""}</b></div>` : ""}</div>`;
+    ${o ? `<div class="off"><span>Offerti: ${plural(o.conti, "conto", "conti")}${o.coperti ? ` · ${plural(o.coperti, "coperto", "coperti")}` : ""}<small>non conteggiati nell'incasso</small></span><b>${E2(o.tot)}</b></div>
+    ${incasso ? `<div class="off pct"><span>Hai omaggiato il <b>${new Intl.NumberFormat("it-IT", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(o.tot / incasso)}</b> dell'incasso</span></div>` : ""}` : ""}</div>`;
 }
 
 // da dove arriva l'incasso: ristorante, pizzeria, eventi, camere (+ ditte a parte)
