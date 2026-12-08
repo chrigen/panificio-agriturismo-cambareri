@@ -8,5 +8,6 @@
   "1.9.0": "Tolto l'imponibile da tutta l'app. Nuovo «Riepilogo IVA» in fondo ad Andamento: IVA delle vendite al banco, delle fatture emesse e delle fatture ricevute, con il saldo e il dettaglio mese per mese del periodo scelto.",
   "1.9.1": "Oggi: l'incasso della giornata è mostrato da solo, senza confronti con media o anno prima.",
   "1.9.2": "Andamento e Oggi: ogni riquadro dice con cosa si confronta (es. «−16% vs 1257 nel 2025») e sotto l'incasso ci sono le date esatte del periodo di confronto. Tolto il riquadro Imponibile, aggiunto «Coperti al giorno».",
-  "1.9.3": "Oggi › Il mese e l'anno: sotto la variazione c'è anche il periodo dell'anno prima fino allo stesso giorno e il suo importo (es. «dal 1° dic al 7 dic 2025: 6333 €»)."
+  "1.9.3": "Oggi › Il mese e l'anno: sotto la variazione c'è anche il periodo dell'anno prima fino allo stesso giorno e il suo importo (es. «dal 1° dic al 7 dic 2025: 6333 €»).",
+  "2.0.0": "Nuova logica dell'incasso: i conti delle ditte registrati al banco («Z - Ditta…», operai a mezza pensione) escono dalle vendite al banco e contano solo nelle fatture. In Andamento e in Oggi vedi l'incasso diviso in Ristorante, Pizzeria, Eventi privati (scuole, comunioni, compleanni… con persone) e Camere privati (mezza pensione e pernottamento), più le Ditte con le fatture. I coperti sono divisi tra ristorante e pizzeria in base alle pizze."
 }

@@ -295,3 +295,18 @@ table.ivat td.good { color: var(--good); }
 .li .s.wrap { white-space: normal; }
 .tile .sub .was { color: var(--text-3); font-weight: 500; }
 .tile .sub .prevline { display: block; margin-top: 2px; }
+/* da dove arriva l'incasso */
+.rip { padding: 4px 0 12px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+.rip:last-child { border-bottom: 0; margin-bottom: 0; padding-bottom: 2px; }
+.rip-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.rip-h b { font-size: 16px; display: block; }
+.rip-h small { display: block; color: var(--text-3); font-size: 12.5px; margin-top: 1px; }
+.rip-h .n { font-weight: 700; font-size: 17px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rip-h .n small { font-weight: 600; text-align: right; }
+.rip-bar { height: 6px; border-radius: 3px; background: var(--wash); margin: 8px 0 6px; overflow: hidden; }
+.rip-bar i { display: block; height: 100%; background: var(--series-1); border-radius: 3px; }
+.rip-sub > div { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0 5px 12px; border-left: 2px solid var(--line); font-size: 14px; }
+.rip-sub small { display: block; color: var(--text-3); font-size: 12px; }
+.rip-sub .n { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+.rip-note { font-size: 12.5px; color: var(--text-3); margin: 6px 0 0; }
+.rip-ditte { margin-top: 10px; }

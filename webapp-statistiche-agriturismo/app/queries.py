@@ -11,6 +11,13 @@ Definizioni usate in tutta la webapp:
 - costi            = fatture fornitori registrate (tipodoc 'U', note di credito 'V'), imponibile
 """
 import datetime as dt
+import re
+
+# conti al banco che in realtà sono di ditte (poi fatturate): nome «Z - Ditta …», nota con «ditta»,
+# oppure una riga «Operai …» (mezza pensione operai). Escono dalle vendite al banco: contano nelle fatture.
+DITTA_COND = r"""(btrim(COALESCE(d.anagr_nome, '')) ~* '^z ?- ?ditta'
+       OR (COALESCE(d.note, '') || ' ' || COALESCE(d.noteinterne, '')) ~* '\mditta\M'
+       OR EXISTS (SELECT 1 FROM easyfatt.tdocrighe x WHERE x.iddoc = d.iddoc AND x."desc" ~* 'operai'))"""
 
 DOCS = """
 docs AS (
@@ -32,7 +39,7 @@ docs AS (
          COALESCE(d.pagam_saldato, 1) AS saldato,
          COALESCE(d.pagam_importodasaldare, 0)::float8 AS dasaldare
   FROM easyfatt.tdoctestate d
-  WHERE d.tipodoc = 'B'
+  WHERE d.tipodoc = 'B' AND NOT """ + DITTA_COND + """
 )"""
 
 # righe dei conti selezionati in `sel`
@@ -667,3 +674,155 @@ def iva(db, dal, al):
     FROM m LEFT JOIN b USING (mese) LEFT JOIN e USING (mese) LEFT JOIN r USING (mese) ORDER BY m.mese""", p)
     tot = {k: sum(r[k] for r in rows) for k in (rows[0] if rows else {}) if k != "mese"}
     return {"mesi": rows, "tot": tot}
+
+
+
+# ---------------------------------------------------------------- da dove arriva l'incasso
+
+RIST_CAT = {"primi", "secondi di carne", "secondi di pesce", "menù fisso", "menu fisso"}
+FESTIVI = re.compile(r"pasqu|ferragost|maggio|aprile|valentin|natal|capodann|stefano|epifan|immacolat|vigilia", re.I)
+EVENTI_GRUPPI = [
+    ("Scuole", r"scuol|gita|classe"), ("Comunioni", r"comunion"), ("Cresime", r"cresim"), ("Battesimi", r"battesim"),
+    ("Compleanni", r"compleann"), ("Lauree", r"laure"), ("Anniversari", r"anniversar"), ("Matrimoni", r"matrimon|nozz|spos"),
+    ("Associazioni e sport", r"associaz|\basd\b|club|polisport|squadra"), ("Camere e gruppi", r"camer|gruppo"),
+]
+
+
+def _gruppo_evento(nome):
+    for g, rx in EVENTI_GRUPPI:
+        if re.search(rx, nome, re.I):
+            return g
+    return "Altri eventi"
+
+
+def ripartizione(db, dal, al):
+    """Divide l'incasso al banco (ditte escluse) in ristorante, pizzeria, eventi e camere.
+    Al tavolo: pizze → pizzeria; primi, secondi e menù → ristorante; coperti divisi così:
+    coperti pizzeria = numero di pizze (al massimo i coperti del conto), il resto ristorante.
+    Bevande, antipasti, contorni, dolci, coperto e sconti vanno in proporzione ai coperti
+    (senza coperti: in proporzione al valore di pizze e piatti del ristorante). I totali tornano al centesimo."""
+    p = {"dal": dal, "al": al}
+    rows = db.all(with_(DOCS, sel()) + """
+    SELECT s.iddoc, s.cliente, s.tot AS doc_tot,
+           COALESCE(NULLIF(btrim(r."desc"), ''), a."desc", '') AS piatto, btrim(COALESCE(a.nomecategoria, '')) AS cat,
+           COALESCE(r.qta, 0)::float8 AS qta, COALESCE(r.importoivatoriga, 0)::float8 AS imp
+    FROM sel s LEFT JOIN easyfatt.tdocrighe r ON r.iddoc = s.iddoc
+    LEFT JOIN easyfatt.tarticoli a ON a.idarticolo = r.idarticoloscaricato
+    ORDER BY s.iddoc""", p)
+    docs = {}
+    for r in rows:
+        docs.setdefault(r["iddoc"], {"cliente": r["cliente"], "tot": r["doc_tot"], "righe": []})
+        if r["piatto"] or r["imp"]:
+            docs[r["iddoc"]]["righe"].append(r)
+
+    out = {
+        "ristorante": {"tot": 0.0, "coperti": 0, "conti": 0, "proporzione": 0.0,
+                       "sub": {"Alla carta": [0.0, 0, 0], "Menù fisso": [0.0, 0, 0], "Menù delle feste": [0.0, 0, 0]}},
+        "pizzeria": {"tot": 0.0, "coperti": 0, "conti": 0, "proporzione": 0.0, "pizze": 0,
+                     "sub": {"Pizze": [0.0, 0, 0], "Bevande, antipasti e altro (in proporzione)": [0.0, 0, 0]}},
+        "eventi": {"tot": 0.0, "coperti": 0, "conti": 0, "sub": {}},
+        "camere": {"tot": 0.0, "conti": 0, "sub": {"Mezza pensione privati": [0.0, 0, 0], "Pernottamento": [0.0, 0, 0]}},
+    }
+
+    def add(area, sub, amount, cop=0, conto=1):
+        s_ = out[area]["sub"].setdefault(sub, [0.0, 0, 0])
+        s_[0] += amount
+        s_[1] += conto
+        s_[2] += cop
+
+    for doc in docs.values():
+        cliente = doc["cliente"] or ""
+        cop_righe = menu_q = n_pizze = v_p = v_r = cam = 0.0
+        festivo = has_menu = False
+        cam_sub = {}
+        for r in doc["righe"]:
+            cat = r["cat"].lower()
+            piatto = r["piatto"] or ""
+            if cat == "camere" or (not cat and re.match(r"camer", piatto, re.I)):
+                k = "Mezza pensione privati" if re.search(r"mezza\s*pens", piatto, re.I) else "Pernottamento"
+                cam_sub[k] = cam_sub.get(k, 0.0) + r["imp"]
+                cam += r["imp"]
+            elif cat == "pizze":
+                n_pizze += r["qta"]
+                v_p += r["imp"]
+            elif cat in RIST_CAT:
+                v_r += r["imp"]
+                if cat.startswith("men"):
+                    has_menu = True
+                    if re.match(r"men[uù]", piatto, re.I):
+                        menu_q += r["qta"]
+                    if FESTIVI.search(piatto):
+                        festivo = True
+            elif piatto.upper().startswith("COPERT"):
+                cop_righe += r["qta"]
+        cop = int(round(max(cop_righe, menu_q)))
+        for k, v in cam_sub.items():
+            add("camere", k, v)
+        if cam_sub:
+            out["camere"]["tot"] += cam
+            out["camere"]["conti"] += 1
+        resto = doc["tot"] - cam
+        if abs(resto) < 0.005:
+            continue
+        if re.match(r"z ?-", cliente, re.I):          # evento privato
+            g = _gruppo_evento(cliente)
+            add("eventi", g, resto, cop)
+            out["eventi"]["tot"] += resto
+            out["eventi"]["coperti"] += cop
+            out["eventi"]["conti"] += 1
+            continue
+        neutro = resto - v_p - v_r
+        if cop > 0:
+            pcop = int(min(n_pizze, cop))
+            wp = pcop / cop
+        else:
+            pcop = 0
+            pp, rr = max(v_p, 0), max(v_r, 0)
+            wp = pp / (pp + rr) if pp + rr > 0 else (1.0 if n_pizze > 0 else 0.0)
+        rcop = cop - pcop
+        piz = v_p + neutro * wp
+        ris = resto - piz
+        if abs(piz) >= 0.005:
+            P = out["pizzeria"]
+            P["tot"] += piz
+            P["coperti"] += pcop
+            P["conti"] += 1
+            P["pizze"] += n_pizze
+            P["proporzione"] += neutro * wp
+            add("pizzeria", "Pizze", v_p, pcop)
+            add("pizzeria", "Bevande, antipasti e altro (in proporzione)", neutro * wp, 0, 0)
+        if abs(ris) >= 0.005:
+            R = out["ristorante"]
+            R["tot"] += ris
+            R["coperti"] += rcop
+            R["conti"] += 1
+            R["proporzione"] += neutro * (1 - wp)
+            add("ristorante", "Menù delle feste" if festivo else "Menù fisso" if has_menu else "Alla carta", ris, rcop)
+
+    res = {}
+    for k, a in out.items():
+        a["sub"] = [{"nome": n, "tot": round(v[0], 2), "conti": v[1], "coperti": v[2]} for n, v in a["sub"].items() if abs(v[0]) >= 0.005]
+        a["sub"].sort(key=lambda x: -x["tot"])
+        for f in ("tot", "proporzione"):
+            if f in a:
+                a[f] = round(a[f], 2)
+        if "pizze" in a:
+            a["pizze"] = int(round(a["pizze"]))
+        res[k] = a
+    res["totale"] = round(sum(res[k]["tot"] for k in out), 2)
+    res["totale_conti"] = round(sum(d["tot"] for d in docs.values()), 2)
+
+    # ditte: fatture emesse /A nel periodo e conti di ditte registrati al banco (esclusi dalle vendite)
+    fe = db.one(with_(FE) + """
+    SELECT count(*) AS n, COALESCE(sum(CASE WHEN tipo = 'Nota di credito' THEN -abs(totale) ELSE totale END), 0)::float8 AS tot,
+           count(DISTINCT cliente_key) AS clienti
+    FROM fe WHERE datadoc BETWEEN %(dal)s AND %(al)s""", p)
+    banco = db.all("""
+    SELECT btrim(COALESCE(d.anagr_nome, '')) AS cliente, count(*) AS n, COALESCE(sum(d.totdoc), 0)::float8 AS tot
+    FROM easyfatt.tdoctestate d
+    WHERE d.tipodoc = 'B' AND d.data BETWEEN %(dal)s AND %(al)s AND """ + DITTA_COND + """
+    GROUP BY 1 ORDER BY 3 DESC""", p)
+    res["ditte"] = {"fatture_n": fe["n"], "fatture_tot": round(fe["tot"], 2), "clienti": fe["clienti"],
+                    "banco_n": sum(b["n"] for b in banco), "banco_tot": round(sum(b["tot"] for b in banco), 2),
+                    "banco": banco[:30]}
+    return res

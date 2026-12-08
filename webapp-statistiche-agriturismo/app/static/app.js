@@ -315,6 +315,7 @@ async function viewOggi(v, alive) {
   const k = d.kpi, ws = d.settimana_scorsa, ly = d.anno_scorso, m = d.media_stesso_giorno;
   const dow = GIORNI[(parse(d.giorno).getDay() || 7)].toLowerCase();
   const nothing = !k.conti;
+  const rp = d.ripartizione;
   // anno prima, stesso giorno: periodo e valore accanto alla variazione
   const pg = parse(d.prev_giorno || d.giorno);
   const fmtPg = `${pg.getDate()} ${MESI[pg.getMonth()]} ${pg.getFullYear()}`;
@@ -328,7 +329,7 @@ async function viewOggi(v, alive) {
     </div>
   </div>
   <div class="tiles" data-govendite="conti">
-    ${tile("Coperti", N(k.coperti))}
+    ${tile("Coperti", N(k.coperti), rp && (rp.pizzeria.coperti || rp.ristorante.coperti) ? `${N(rp.ristorante.coperti)} ristorante · ${N(rp.pizzeria.coperti)} pizzeria` : "")}
     ${tile("Conti", N(k.conti))}
     ${tile("Scontrino medio", E2(k.scontrino_medio))}
     ${tile("Spesa per coperto", E2(k.per_coperto))}
@@ -337,6 +338,7 @@ async function viewOggi(v, alive) {
     ${tile("Pranzo", E(k.pranzo), `${N(k.coperti_pranzo)} coperti`)}
     ${tile("Cena", E(k.cena), `${N(k.coperti_cena)} coperti`)}
   </div>
+  ${rp && !nothing ? ripHtml(rp, { compatto: true }) : ""}
 
   ${sec("Il mese e l'anno", "confronto con l'anno prima fino allo stesso giorno")}
   <div class="tiles">
@@ -378,6 +380,41 @@ async function viewOggi(v, alive) {
 }
 
 // ------------------------------------------------------------ pagina: Andamento
+// da dove arriva l'incasso: ristorante, pizzeria, eventi, camere (+ ditte a parte)
+function ripHtml(rp, { compatto = false } = {}) {
+  if (!rp) return "";
+  const tot = rp.totale || 0;
+  const pc = (x) => (tot ? pct0.format(x / tot) : "");
+  const aree = [
+    ["ristorante", "Ristorante", (a) => `${plural(a.coperti, "coperto", "coperti")} · ${plural(a.conti, "conto", "conti")}`],
+    ["pizzeria", "Pizzeria", (a) => `${plural(a.coperti, "coperto", "coperti")} · ${plural(a.pizze, "pizza", "pizze")}`],
+    ["eventi", "Eventi privati", (a) => `${plural(a.conti, "evento", "eventi")} · ${plural(a.coperti, "persona", "persone")}`],
+    ["camere", "Camere privati", (a) => plural(a.conti, "conto", "conti")],
+  ].filter(([k]) => rp[k] && Math.abs(rp[k].tot) >= 0.01);
+  const subMeta = (k, s) => (k === "eventi" ? `${plural(s.conti, "evento", "eventi")} · ${plural(s.coperti, "persona", "persone")}`
+    : k === "camere" ? plural(s.conti, "conto", "conti")
+    : s.coperti ? plural(s.coperti, "coperto", "coperti") : (k === "pizzeria" || k === "ristorante") && /proporzione/.test(s.nome) ? "" : plural(s.conti, "conto", "conti"));
+  const blocco = ([k, nome, meta]) => {
+    const a = rp[k];
+    const subs = compatto && k !== "eventi" ? [] : a.sub;
+    return `<div class="rip">
+      <div class="rip-h"><div><b>${nome}</b><small>${meta(a)}</small></div><div class="n">${E2(a.tot)}<small>${pc(a.tot)}</small></div></div>
+      <div class="rip-bar"><i style="width:${tot ? Math.max(0, Math.min(100, (a.tot / tot) * 100)) : 0}%"></i></div>
+      ${subs.length ? `<div class="rip-sub">${subs.map((s) => `<div><span>${esc(s.nome)}<small>${subMeta(k, s)}</small></span><span class="n">${E2(s.tot)}</span></div>`).join("")}</div>` : ""}
+      ${!compatto && a.proporzione && k === "ristorante" ? `<p class="rip-note">di cui ${E2(a.proporzione)} di bevande, antipasti, contorni, dolci e coperto attribuiti in proporzione ai coperti</p>` : ""}
+    </div>`;
+  };
+  const dt = rp.ditte || {};
+  const ditte = compatto
+    ? (dt.banco_n ? `<p class="note">Esclusi ${plural(dt.banco_n, "conto", "conti")} di ditte (${E2(dt.banco_tot)}): contano nelle fatture.</p>` : "")
+    : `<div class="card rip-ditte"><div class="rip-h"><div><b>Ditte (fatture /A)</b><small>${plural(dt.fatture_n || 0, "fattura", "fatture")} · ${plural(dt.clienti || 0, "cliente", "clienti")}</small></div><div class="n">${E2(dt.fatture_tot || 0)}</div></div>
+      ${dt.banco_n ? `<p class="rip-note">${plural(dt.banco_n, "conto", "conti")} di ditte registrati anche al banco (${E2(dt.banco_tot)}: «Z - Ditta…», operai a mezza pensione) sono tolti dalle vendite al banco per non contarli due volte.</p>` : ""}</div>`;
+  return `${sec(compatto ? "Com'è andata" : "Da dove arriva l'incasso", compatto ? "" : `al banco ${E(tot)}`)}
+  <div class="card">${aree.map(blocco).join("") || '<div class="empty">Nessuna vendita</div>'}</div>
+  ${ditte}
+  ${compatto ? "" : `<p class="note">Al tavolo le pizze vanno alla pizzeria e primi, secondi e menù al ristorante; i coperti della pizzeria sono tanti quante le pizze (es. 1 pizza su 6 coperti = 1 pizzeria e 5 ristorante). Bevande, antipasti, contorni, dolci, coperto e sconti si dividono in proporzione ai coperti: i totali tornano sempre al centesimo.</p>`}`;
+}
+
 // riepilogo IVA del periodo: banco, fatture emesse, fatture ricevute
 function ivaHtml(iv) {
   if (!iv || !iv.mesi || !iv.mesi.length) return "";
@@ -410,7 +447,7 @@ async function viewAndamento(v, alive) {
   const copGiorno = (k) => (k.giorni ? k.coperti / k.giorni : 0);
   v.innerHTML = `
   <div class="card hero">
-    <div class="label">Incasso del periodo, IVA inclusa</div>
+    <div class="label">Incasso al banco del periodo, IVA inclusa (ditte escluse)</div>
     <div class="big">${E(c.incasso)} ${imp(c.netto)}</div>
     <div class="deltas"><span>${delta(c.incasso, p.incasso, { money: true })} vs ${E(p.incasso)} nel ${annoPrima}</span><span>confronto con ${prevLabel}${(al && parse(al) - parse(dal) <= 31 * 864e5) ? ", stessi giorni della settimana" : ""}</span></div>
   </div>
@@ -424,6 +461,8 @@ async function viewAndamento(v, alive) {
     ${tile("Giorni con vendite", N(c.giorni), `<span class="was">${N(p.giorni)} nel ${annoPrima}</span>`)}
     ${tile("Pizze", N(c.pizze), vs(c.pizze, p.pizze))}
   </div>
+
+  ${ripHtml(d.ripartizione)}
 
   ${sec("Andamento", { day: "per giorno", week: "per settimana", month: "per mese" }[d.serie.granularity])}
   <div class="card">
