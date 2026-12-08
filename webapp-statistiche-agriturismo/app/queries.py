@@ -712,7 +712,46 @@ def iva(db, dal, al):
 # ---------------------------------------------------------------- da dove arriva l'incasso
 
 RIST_CAT = {"primi", "secondi di carne", "secondi di pesce", "menù fisso", "menu fisso"}
-FESTIVI = re.compile(r"pasqu|ferragost|maggio|aprile|valentin|natal|capodann|stefano|epifan|immacolat|vigilia", re.I)
+FESTIVI = re.compile(r"pasqu|ferragost|maggio|aprile|giugno|repubblica|valentin|natal|capodann|stefano|epifan|immacolat|vigilia", re.I)
+# nome della festa dal nome del menù (Pasquetta prima di Pasqua)
+FESTA_NOMI = [("San Valentino", r"valentin"), ("Pasquetta", r"pasquetta|luned[iì] dell'angelo"), ("Pasqua", r"pasqu"),
+              ("25 Aprile", r"25 ?aprile|aprile"), ("1° Maggio", r"maggio"), ("2 Giugno", r"giugno|repubblica"),
+              ("Ferragosto", r"ferragost"), ("Immacolata", r"immacolat"), ("Vigilia di Natale", r"vigilia"),
+              ("Natale", r"natal"), ("Santo Stefano", r"stefano"), ("Capodanno", r"capodann"), ("Epifania", r"epifan")]
+
+
+def _pasqua(y):
+    a, b, c = y % 19, y // 100, y % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    mese = (h + l - 7 * m + 114) // 31
+    giorno = (h + l - 7 * m + 114) % 31 + 1
+    return dt.date(y, mese, giorno)
+
+
+def festa_del_giorno(g):
+    """Festività con menù «a grosso numero» per data."""
+    p = _pasqua(g.year)
+    fisse = {(2, 14): "San Valentino", (4, 25): "25 Aprile", (5, 1): "1° Maggio", (6, 2): "2 Giugno", (8, 15): "Ferragosto",
+             (12, 8): "Immacolata", (12, 24): "Vigilia di Natale", (12, 25): "Natale", (12, 26): "Santo Stefano",
+             (1, 1): "Capodanno", (1, 6): "Epifania"}
+    if g == p:
+        return "Pasqua"
+    if g == p + dt.timedelta(days=1):
+        return "Pasquetta"
+    return fisse.get((g.month, g.day))
+
+
+def festa_dal_nome(testo):
+    for nome, rx in FESTA_NOMI:
+        if re.search(rx, testo, re.I):
+            return nome
+    return None
 EVENTI_GRUPPI = [
     ("Scuole", r"scuol|gita|classe"), ("Comunioni", r"comunion"), ("Cresime", r"cresim"), ("Battesimi", r"battesim"),
     ("Compleanni", r"compleann"), ("Lauree", r"laure"), ("Anniversari", r"anniversar"), ("Matrimoni", r"matrimon|nozz|spos"),
@@ -750,7 +789,8 @@ def ripartizione(db, dal, al):
 
     out = {
         "ristorante": {"tot": 0.0, "coperti": 0, "conti": 0, "proporzione": 0.0,
-                       "sub": {"Alla carta": [0.0, 0, 0], "Menù fisso": [0.0, 0, 0], "Menù delle feste": [0.0, 0, 0]}},
+                       "sub": {"Alla carta": [0.0, 0, 0], "Menù fisso": [0.0, 0, 0]}},
+        "feste": {"tot": 0.0, "coperti": 0, "conti": 0, "adulti": 0.0, "bambini": 0.0, "sub": {}},
         "pizzeria": {"tot": 0.0, "coperti": 0, "conti": 0, "proporzione": 0.0, "pizze": 0,
                      "sub": {"Pizze": [0.0, 0, 0], "Bevande, antipasti e altro (in proporzione)": [0.0, 0, 0]}},
         "asporto": {"tot": 0.0, "conti": 0, "pizze": 0, "sub": {"Pizze": [0.0, 0, 0], "Altro (bibite, fritti…)": [0.0, 0, 0]}},
@@ -759,7 +799,7 @@ def ripartizione(db, dal, al):
         "camere": {"tot": 0.0, "conti": 0, "sub": {"Mezza pensione privati": [0.0, 0, 0], "Pernottamento": [0.0, 0, 0]}},
     }
 
-    eventi_lista, camere_lista = [], {}
+    eventi_lista, camere_lista, feste_lista = [], {}, {}
 
     def add(area, sub, amount, cop=0, conto=1):
         s_ = out[area]["sub"].setdefault(sub, [0.0, 0, 0])
@@ -771,6 +811,7 @@ def ripartizione(db, dal, al):
         cliente = doc["cliente"] or ""
         cop_righe = menu_q = n_pizze = v_p = v_r = cam = 0.0
         festivo = has_menu = False
+        festa_menu = None
         adulti = bambini = 0.0
         cam_sub = {}
         cam_qta = 0.0
@@ -797,6 +838,7 @@ def ripartizione(db, dal, al):
                             adulti += r["qta"]
                     if FESTIVI.search(piatto):
                         festivo = True
+                        festa_menu = festa_menu or festa_dal_nome(piatto)
             elif piatto.upper().startswith("COPERT"):
                 cop_righe += r["qta"]
         cop = int(round(max(cop_righe, menu_q)))
@@ -833,6 +875,30 @@ def ripartizione(db, dal, al):
         rcop = cop - pcop
         piz = v_p + neutro * wp
         ris = resto - piz
+        # eventi a grosso numero (feste): menù della festa, oppure menù fisso nel giorno di una festa
+        festa = None
+        if festivo or has_menu:
+            festa = festa_del_giorno(doc["giorno"]) if has_menu else None
+            festa = festa or festa_menu
+        if re.match(r"z ?-", cliente, re.I) and not festa_menu:
+            festa = None                                  # banchetto privato in un giorno di festa: resta banchetto
+        if festa:
+            F = out["feste"]
+            F["tot"] += resto
+            F["coperti"] += cop
+            F["conti"] += 1
+            F["adulti"] += adulti
+            F["bambini"] += bambini
+            add("feste", festa, resto, cop)
+            fl = feste_lista.setdefault(festa, {"nome": festa, "giorni": set(), "conti": 0, "tot": 0.0, "coperti": 0,
+                                                "adulti": 0.0, "bambini": 0.0})
+            fl["giorni"].add(doc["giorno"])
+            fl["conti"] += 1
+            fl["tot"] += resto
+            fl["coperti"] += cop
+            fl["adulti"] += adulti
+            fl["bambini"] += bambini
+            continue
         if re.match(r"z ?-", cliente, re.I):          # evento privato: stessa divisione pizzeria/ristorante
             g = _gruppo_evento(cliente)
             add("eventi", g, resto, cop)
@@ -877,7 +943,7 @@ def ripartizione(db, dal, al):
             R["coperti"] += rcop
             R["conti"] += 1
             R["proporzione"] += neutro * (1 - wp)
-            add("ristorante", "Menù delle feste" if festivo else "Menù fisso" if has_menu else "Alla carta", ris, rcop)
+            add("ristorante", "Menù fisso" if has_menu else "Alla carta", ris, rcop)
 
     res = {}
     for k, a in out.items():
@@ -892,6 +958,12 @@ def ripartizione(db, dal, al):
     for f in ("pizzeria", "ristorante"):
         res["eventi"][f] = round(res["eventi"][f], 2)
     res["eventi"]["adulti"] = int(round(res["eventi"]["adulti"]))
+    res["feste"]["adulti"] = int(round(res["feste"]["adulti"]))
+    res["feste"]["bambini"] = int(round(res["feste"]["bambini"]))
+    ordine = [n for n, _ in FESTA_NOMI]
+    res["feste_lista"] = sorted(({**f, "giorni": sorted(f["giorni"]), "tot": round(f["tot"], 2), "adulti": int(round(f["adulti"])),
+                                  "bambini": int(round(f["bambini"]))} for f in feste_lista.values()),
+                                key=lambda f: f["giorni"][0])
     res["eventi"]["bambini"] = int(round(res["eventi"]["bambini"]))
     res["eventi_lista"] = sorted(eventi_lista, key=lambda e: (e["giorno"], e["num"] or 0), reverse=True)[:500]
     res["camere_lista"] = sorted(({**c, "tot": round(c["tot"], 2), "mezza_pensione": round(c["mezza_pensione"], 2),

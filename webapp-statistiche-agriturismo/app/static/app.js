@@ -412,6 +412,14 @@ function catHtml(rp, periodo) {
     ${As.sub.map((x) => riga(x.nome, null, x.tot, x.conti ? plural(x.conti, "conto", "conti") : "")).join("")}
     <div class="ct-row tot"><span>Totale asporto<small>${plural(As.conti, "conto", "conti")} · ${plural(As.pizze, "pizza", "pizze")}</small></span><b>${E2(As.tot)}</b></div>
   </div>` : "";
+  const Fe = rp.feste;
+  const fmtG = (gs) => gs.map((g) => fmtDay(g, { weekday: false, year: periodo })).join(", ");
+  const feste = Fe && Fe.tot ? `<div class="card ct">
+    <div class="ct-h">Eventi a grosso numero</div>
+    ${(rp.feste_lista || []).map((f) => riga(f.nome, null, f.tot, `${esc(fmtG(f.giorni))} · ${plural(f.conti, "conto", "conti")} · ${plural(f.coperti, "persona", "persone")}${f.adulti || f.bambini ? ` (${[f.adulti ? plural(f.adulti, "adulto", "adulti") : "", f.bambini ? plural(f.bambini, "bambino", "bambini") : ""].filter(Boolean).join(", ")})` : ""}${f.coperti ? ` · ${E2(f.tot / f.coperti)} a persona` : ""}`)).join("")}
+    <div class="ct-row tot"><span>Totale feste<small>${plural(Fe.conti, "conto", "conti")} · ${plural(Fe.coperti, "persona", "persone")}</small></span><b>${E2(Fe.tot)}</b></div>
+    <p class="rip-note">Conti con il menù della festa, o con un menù fisso nel giorno della festa (San Valentino, Pasqua, Pasquetta, 25 Aprile, 1° Maggio, 2 Giugno, Ferragosto, Natale…). Le pizze e la carta di quei giorni restano in pizzeria e ristorante.</p>
+  </div>` : "";
   const ev = rp.eventi_lista || [];
   const evRow = (e) => {
     const chi = e.adulti || e.bambini ? [e.adulti ? plural(e.adulti, "adulto", "adulti") : "", e.bambini ? plural(e.bambini, "bambino", "bambini") : ""].filter(Boolean).join(" · ") : e.coperti ? plural(e.coperti, "persona", "persone") : "persone non indicate";
@@ -421,7 +429,7 @@ function catHtml(rp, periodo) {
       <div class="v">${E2(e.tot)}${e.coperti ? `<small class="pc">${E2(e.tot / e.coperti)} a persona</small>` : ""}</div></div>`;
   };
   const eventi = Ev.tot ? `<div class="card ct">
-    <div class="ct-h">Eventi privati</div>
+    <div class="ct-h">Banchetti</div>
     ${riga("Totale eventi", null, Ev.tot, `${plural(Ev.conti, "evento", "eventi")} · ${plural(Ev.coperti, "persona", "persone")}${Ev.adulti || Ev.bambini ? ` (${[Ev.adulti ? plural(Ev.adulti, "adulto", "adulti") : "", Ev.bambini ? plural(Ev.bambini, "bambino", "bambini") : ""].filter(Boolean).join(", ")})` : ""}`)}
     ${Ev.pizzeria ? riga("di cui pizzeria", Ev.coperti_pizzeria, Ev.pizzeria) : ""}
     ${Ev.ristorante ? riga("di cui ristorante", Ev.coperti_ristorante, Ev.ristorante) : ""}
@@ -440,9 +448,9 @@ function catHtml(rp, periodo) {
     <div class="v">${E2(c.tot)}</div></div>`).join("")}</div></div>` : "";
   const dt = rp.ditte || {};
   const ditte = dt.banco_n ? `<p class="note">Non contati qui: ${plural(dt.banco_n, "conto", "conti")} di ditte (${E2(dt.banco_tot)}), che sono nelle fatture.</p>` : "";
-  if (!tavoli && !asporto && !eventi && !camere) return "";
+  if (!tavoli && !asporto && !feste && !eventi && !camere) return "";
   window.__evRow = evRow; window.__evAll = ev;
-  return `${sec("Riepilogo per categoria")}${tavoli}${asporto}${eventi}${camere}${ditte}`;
+  return `${sec("Riepilogo per categoria")}${tavoli}${asporto}${feste}${eventi}${camere}${ditte}`;
 }
 
 // incasso diviso per pagamento + nota dei conti offerti (che non sono nell'incasso)
@@ -477,15 +485,16 @@ function ripHtml(rp, { compatto = false } = {}) {
     ["ristorante", "Ristorante", (a) => `${plural(a.coperti, "coperto", "coperti")} · ${plural(a.conti, "conto", "conti")}`],
     ["pizzeria", "Pizzeria", (a) => `${plural(a.coperti, "coperto", "coperti")} · ${plural(a.pizze, "pizza", "pizze")}`],
     ["asporto", "Asporto", (a) => `${plural(a.conti, "conto", "conti")} · ${plural(a.pizze, "pizza", "pizze")}`],
-    ["eventi", "Eventi privati", (a) => `${plural(a.conti, "evento", "eventi")} · ${plural(a.coperti, "persona", "persone")}`],
+    ["feste", "Eventi a grosso numero", (a) => `${plural(a.conti, "conto", "conti")} · ${plural(a.coperti, "persona", "persone")}${a.adulti || a.bambini ? ` (${[a.adulti ? plural(a.adulti, "adulto", "adulti") : "", a.bambini ? plural(a.bambini, "bambino", "bambini") : ""].filter(Boolean).join(", ")})` : ""}`],
+    ["eventi", "Banchetti", (a) => `${plural(a.conti, "evento", "eventi")} · ${plural(a.coperti, "persona", "persone")}`],
     ["camere", "Camere privati", (a) => plural(a.conti, "conto", "conti")],
   ].filter(([k]) => rp[k] && Math.abs(rp[k].tot) >= 0.01);
-  const subMeta = (k, s) => (k === "asporto" ? (s.conti ? plural(s.conti, "conto", "conti") : "") : k === "eventi" ? `${plural(s.conti, "evento", "eventi")} · ${plural(s.coperti, "persona", "persone")}`
+  const subMeta = (k, s) => (k === "feste" ? `${plural(s.conti, "conto", "conti")} · ${plural(s.coperti, "persona", "persone")}` : k === "asporto" ? (s.conti ? plural(s.conti, "conto", "conti") : "") : k === "eventi" ? `${plural(s.conti, "evento", "eventi")} · ${plural(s.coperti, "persona", "persone")}`
     : k === "camere" ? plural(s.conti, "conto", "conti")
     : s.coperti ? plural(s.coperti, "coperto", "coperti") : (k === "pizzeria" || k === "ristorante") && /proporzione/.test(s.nome) ? "" : plural(s.conti, "conto", "conti"));
   const blocco = ([k, nome, meta]) => {
     const a = rp[k];
-    const subs = compatto && k !== "eventi" ? [] : a.sub;
+    const subs = compatto && k !== "eventi" && k !== "feste" ? [] : a.sub;
     return `<div class="rip">
       <div class="rip-h"><div><b>${nome}</b><small>${meta(a)}</small></div><div class="n">${E2(a.tot)}<small>${pc(a.tot)}</small></div></div>
       <div class="rip-bar"><i style="width:${tot ? Math.max(0, Math.min(100, (a.tot / tot) * 100)) : 0}%"></i></div>
