@@ -1117,7 +1117,7 @@ const isOwner = () => ME.user.ruolo === "owner" && !ME.impersonator;
 const canManage = () => ["owner", "admin"].includes(ME.user.ruolo);
 const hasSec = (s) => (ME.user.sezioni || []).includes(s);
 const RUOLI = { owner: "Proprietario", admin: "Amministratore", reader: "Lettura (tutto)", viewer: "Solo sezioni scelte" };
-const CANALI_DESC = { riepilogo: "ogni mattina, la giornata di ieri", fatture: "fatture /A scartate dallo SdI", fornitori: "nuove fatture dei fornitori seguiti", sistema: "archivio di Easyfatt fermo da più di 30 ore" };
+const CANALI_DESC = { riepilogo: "ogni mattina, la giornata di ieri", fatture: "fatture /A scartate dallo SdI", fornitori: "nuove fatture dei fornitori seguiti", sistema: "archivio di Easyfatt fermo da più di 30 ore", app: "cosa cambia a ogni aggiornamento" };
 
 async function post(path, data) {
   const r = await fetch(`/api/${path}`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(data || {}) });
@@ -1249,7 +1249,7 @@ function setBell(n) {
   try { if (navigator.setAppBadge) n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } catch { /* non supportato */ }
 }
 async function refreshBell() { try { const d = await api("notifiche", { limit: 1 }); setBell(d.non_letti); } catch { /* ok */ } }
-const CH_ICON = { riepilogo: "☀", fatture: "!", fornitori: "€", sistema: "⟳" };
+const CH_ICON = { riepilogo: "☀", fatture: "!", fornitori: "€", sistema: "⟳", app: "★" };
 async function viewNotifiche(v, alive) {
   const d = await api("notifiche", { limit: 100 });
   if (!alive()) return;

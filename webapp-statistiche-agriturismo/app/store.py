@@ -21,6 +21,7 @@ CHANNELS = {
     "fatture": ("Fatture emesse", "fatture"),
     "fornitori": ("Fatture fornitori", "fatture"),
     "sistema": ("Aggiornamento dati", "altro"),
+    "app": ("Nuove versioni dell'app", None),   # per tutti
 }
 
 ROLES = ["owner", "admin", "reader", "viewer"]

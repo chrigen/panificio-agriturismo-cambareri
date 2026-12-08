@@ -5,6 +5,7 @@ Avvisi
 - fatture    : fattura /A scartata dallo SdI
 - fornitori  : nuova fattura da un fornitore seguito
 - sistema    : l'archivio di Easyfatt non si aggiorna da più di 30 ore (proprietario e amministratori)
+- app        : nuova versione dell'app con le novità (tutti)
 """
 import base64
 import datetime as dt
@@ -56,7 +57,7 @@ def vapid():
 
 def channels_for(u):
     secs = set(sections_of(u))
-    return [c for c, (_, s) in store.CHANNELS.items() if s in secs]
+    return [c for c, (_, s) in store.CHANNELS.items() if s is None or s in secs]
 
 
 VIS_SQL = """(%(ruolo)s = 'owner' OR (NOT e.owner_only AND (%(ruolo)s = 'admin'
@@ -373,6 +374,17 @@ def check_stale(now):
              url="/#altro", dedupe=f"stale:{ver.isoformat()}", admin_only=True)
 
 
+def announce_version(version):
+    """A ogni versione nuova: un avviso per tutti con le novità scritte in app/NOVITA.json."""
+    from pathlib import Path
+    try:
+        notes = json.loads((Path(__file__).parent / "NOVITA.json").read_text())
+    except (OSError, ValueError):
+        notes = {}
+    testo = notes.get(version) or "L'app è stata aggiornata."
+    emit("app", "versione", f"Nuova versione {version}", testo, url="/#notifiche", dedupe=f"ver:{version}")
+
+
 def tick():
     now = dt.datetime.now(TZ)
     base = _baseline()
@@ -384,9 +396,14 @@ def tick():
             print(f"[avvisi] {name}: {e!r}", flush=True)
 
 
-def start_scheduler(every=300):
+def start_scheduler(version=None, every=300):
     def loop():
         time.sleep(20)
+        if version:
+            try:
+                announce_version(version)
+            except Exception as e:  # noqa: BLE001
+                print(f"[avvisi] versione: {e!r}", flush=True)
         while True:
             tick()
             time.sleep(every)

@@ -34,7 +34,7 @@ def _open():
     wrun(auth.bootstrap_owner)
     notify.vapid()
     if os.environ.get("ALERTS", "1") == "1":
-        notify.start_scheduler()
+        notify.start_scheduler(APP_VERSION)
     if os.environ.get("SELFTEST") == "1":
         import threading
         threading.Thread(target=_selftest, daemon=True).start()
