@@ -288,7 +288,7 @@ def api_oggi(giorno: str = None):
         g = _date(giorno, today)
     else:
         g = cached(f"last:{today}", lambda: run(Q.ultimo_giorno_con_vendite, today)) or today
-    return js(cached(f"oggi:{g}", lambda: run(lambda db: {**Q.oggi(db, g), "ripartizione": Q.ripartizione(db, g, g), "offerti": Q.offerti(db, g, g)})))
+    return js(cached(f"oggi:{g}", lambda: run(lambda db: {**Q.oggi(db, g), "ripartizione": Q.ripartizione(db, g, g), "riduzioni": Q.riduzioni(db, g, g)})))
 
 
 @app.get("/api/andamento")
@@ -301,7 +301,7 @@ def api_andamento(dal: str = None, al: str = None):
             "kpi": Q.kpi_with_prev(db, d, a),
             "iva": Q.iva(db, d, a),
             "ripartizione": Q.ripartizione(db, d, a),
-            "offerti": Q.offerti(db, d, a),
+            "riduzioni": Q.riduzioni(db, d, a),
             "serie": Q.series(db, d, a),
             "settimana": Q.weekdays(db, d, a),
             "heatmap": Q.heatmap(db, d, a),
@@ -379,7 +379,7 @@ def api_ricevute_fornitore(key: str):
 @app.get("/api/vendite")
 def api_vendite(dal: str = None, al: str = None):
     d, a = _range(dal, al)
-    return js(cached(f"vendite:{d}:{a}", lambda: run(lambda db: {**Q.vendite(db, d, a), "ripartizione": Q.ripartizione(db, d, a)})))
+    return js(cached(f"vendite:{d}:{a}", lambda: run(lambda db: {**Q.vendite(db, d, a), "ripartizione": Q.ripartizione(db, d, a), "riduzioni": Q.riduzioni(db, d, a)})))
 
 
 @app.get("/api/vendite/prodotto")

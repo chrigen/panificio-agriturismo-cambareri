@@ -328,3 +328,5 @@ table.ivat td.good { color: var(--good); }
 .ct-sub > div { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0 5px 12px; border-left: 2px solid var(--line); font-size: 14px; margin-top: 4px; }
 .ct-sub small { display: block; color: var(--text-3); font-size: 12px; }
 .ct-sub b { font-weight: 600; white-space: nowrap; }
+.li .v small.off-v { color: var(--bad); } .tag.warn { background: #fbe9e7; color: var(--bad); }
+table.ivat tr.tot td { font-weight: 700; border-top: 2px solid var(--text); } table.ivat tr.click { cursor: pointer; }

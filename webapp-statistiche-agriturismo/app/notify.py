@@ -339,7 +339,7 @@ def check_riepilogo(now):
         return
 
     def build(db):
-        return Q.kpi(db, day, day), Q.offerti(db, day, day), Q.meta(db)
+        return Q.kpi(db, day, day), Q.riduzioni(db, day, day), Q.meta(db)
     k, off, meta = run(build)
     if not k["conti"]:
         ver = meta.get("versione_archivio")
@@ -352,8 +352,12 @@ def check_riepilogo(now):
             parts.append(f"{int(k['coperti'])} coperti")
         if k["pranzo"] and k["cena"]:
             parts.append(f"pranzo {eur(k['pranzo'])}, cena {eur(k['cena'])}")
-        if off["conti"]:
-            parts.append(f"offerti {eur(off['tot'])}")
+        if off["omaggi"]["tot"]:
+            parts.append(f"omaggi {eur(off['omaggi']['tot'])}")
+        if off["sconti"]["tot"]:
+            parts.append(f"sconti {eur(off['sconti']['tot'])}")
+        if off["arrotondamenti"]["tot"]:
+            parts.append(f"arrotondamenti {eur(off['arrotondamenti']['tot'])}")
         body_ = " · ".join(parts)
     emit("riepilogo", "riepilogo", f"Riepilogo di {GIORNI[day.weekday()]} {day.day} {MESI[day.month - 1]}", body_,
          url="/#oggi", dedupe=key, owner_only=True, data={"giorno": day.isoformat()})

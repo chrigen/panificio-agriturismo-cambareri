@@ -324,7 +324,7 @@ async function viewOggi(v, alive) {
   <div class="card hero" data-govendite="prodotti">
     <div class="label">Incasso della giornata, IVA inclusa</div>
     <div class="big">${E2(k.incasso)} ${k.incasso ? imp2(k.netto) : ""}</div>
-    ${payBox(d.pagamenti, d.offerti, k.incasso)}
+    ${payBox(d.pagamenti, d.riduzioni, k.incasso)}
     <div class="deltas">
       ${nothing ? "<span>Nessun conto registrato in questo giorno.</span>" : ""}
     </div>
@@ -382,6 +382,16 @@ async function viewOggi(v, alive) {
 
 // ------------------------------------------------------------ pagina: Andamento
 // Vendite: riepilogo per categoria (tavoli, eventi, camere)
+function ridHtml(rid) {
+  if (!rid || !rid.per_giorno || !rid.per_giorno.length) return "";
+  const g = rid.per_giorno;
+  return `${sec("Omaggi, sconti e arrotondamenti", "per giornata")}
+  <div class="card pad0"><table class="ivat"><tr><th>Giorno</th><th>Omaggi</th><th>Sconti</th><th>Arrot.</th></tr>
+  ${g.slice(0, 62).map((r) => `<tr data-day="${r.giorno}" class="click"><td>${esc(fmtDay(r.giorno, { weekday: "short" }))}</td><td>${r.omaggi ? E2(r.omaggi) : "—"}</td><td>${r.sconti ? E2(r.sconti) : "—"}</td><td>${r.arrotondamenti ? E2(r.arrotondamenti) : "—"}</td></tr>`).join("")}
+  <tr class="tot"><td>Totale</td><td>${E2(rid.omaggi.tot)}</td><td>${E2(rid.sconti.tot)}</td><td>${E2(rid.arrotondamenti.tot)}</td></tr></table></div>
+  ${g.length > 62 ? `<p class="note">Mostro le ultime 62 giornate; i totali sono dell'intero periodo.</p>` : ""}`;
+}
+
 function catHtml(rp, periodo) {
   if (!rp) return "";
   const P = rp.pizzeria, R = rp.ristorante, Ev = rp.eventi;
@@ -427,13 +437,19 @@ function catHtml(rp, periodo) {
 }
 
 // incasso diviso per pagamento + nota dei conti offerti (che non sono nell'incasso)
-function payBox(pag, off, incasso) {
+function payBox(pag, rid, incasso) {
   const righe = (pag || []).filter((r) => Math.abs(r.incasso) >= 0.005);
-  const o = off && off.conti ? off : null;
-  if (!righe.length && !o) return "";
+  const om = rid && rid.omaggi && rid.omaggi.tot ? rid.omaggi : null;
+  const sc = rid && rid.sconti && rid.sconti.tot ? rid.sconti : null;
+  const ar = rid && rid.arrotondamenti && rid.arrotondamenti.tot ? rid.arrotondamenti : null;
+  if (!righe.length && !om && !sc && !ar) return "";
+  const pct = (x) => new Intl.NumberFormat("it-IT", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(x / incasso);
+  const frasi = incasso ? [om ? `omaggiato il <b>${pct(om.tot)}</b>` : "", sc ? `scontato il <b>${pct(sc.tot)}</b>` : "", ar ? `arrotondato il <b>${pct(ar.tot)}</b>` : ""].filter(Boolean) : [];
   return `<div class="paybox">${righe.map((r) => `<div><span>${esc(r.k)}</span><b>${E2(r.incasso)}</b></div>`).join("")}
-    ${o ? `<div class="off"><span>Offerti: ${plural(o.conti, "conto", "conti")}${o.coperti ? ` · ${plural(o.coperti, "coperto", "coperti")}` : ""}<small>non conteggiati nell'incasso</small></span><b>${E2(o.tot)}</b></div>
-    ${incasso ? `<div class="off pct"><span>Hai omaggiato il <b>${new Intl.NumberFormat("it-IT", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(o.tot / incasso)}</b> dell'incasso</span></div>` : ""}` : ""}</div>`;
+    ${om ? `<div class="off"><span>Omaggi: ${plural(om.conti, "conto offerto", "conti offerti")}${om.coperti ? ` · ${plural(om.coperti, "coperto", "coperti")}` : ""}<small>non conteggiati nell'incasso</small></span><b>${E2(om.tot)}</b></div>` : ""}
+    ${sc ? `<div class="off"><span>Sconti: ${plural(sc.conti, "conto offerto", "conti offerti")} con sconto${sc.coperti ? ` · ${plural(sc.coperti, "coperto", "coperti")}` : ""}<small>valore pieno dei conti azzerati, non conteggiato</small></span><b>${E2(sc.tot)}</b></div>` : ""}
+    ${ar ? `<div class="off arr"><span>Arrotondamenti: ${plural(ar.righe, "riga", "righe")} su ${plural(ar.conti, "conto", "conti")}<small>sconti e arrotondamenti di riga, già tolti dall'incasso</small></span><b>−${E2(ar.tot)}</b></div>` : ""}
+    ${frasi.length ? `<div class="off pct"><span>Hai ${frasi.join(", ")} dell'incasso</span></div>` : ""}</div>`;
 }
 
 // da dove arriva l'incasso: ristorante, pizzeria, eventi, camere (+ ditte a parte)
@@ -505,7 +521,7 @@ async function viewAndamento(v, alive) {
   <div class="card hero">
     <div class="label">Incasso al banco del periodo, IVA inclusa (ditte escluse)</div>
     <div class="big">${E(c.incasso)} ${imp(c.netto)}</div>
-    ${payBox(d.pagamenti, d.offerti, c.incasso)}
+    ${payBox(d.pagamenti, d.riduzioni, c.incasso)}
     <div class="deltas"><span>${delta(c.incasso, p.incasso, { money: true })} vs ${E(p.incasso)} nel ${annoPrima}</span><span>confronto con ${prevLabel}${(al && parse(al) - parse(dal) <= 31 * 864e5) ? ", stessi giorni della settimana" : ""}</span></div>
   </div>
   <div class="tiles four">
@@ -520,6 +536,7 @@ async function viewAndamento(v, alive) {
   </div>
 
   ${ripHtml(d.ripartizione)}
+  ${ridHtml(d.riduzioni)}
 
   ${sec("Andamento", { day: "per giorno", week: "per settimana", month: "per mese" }[d.serie.granularity])}
   <div class="card">
@@ -975,19 +992,23 @@ async function viewVendite(v, alive) {
   destroyCharts(); serieChart = null;
   const k = d.kpi;
   const cats = d.categorie.filter((c) => c.totale > 0 || c.qta > 0);
+  // nell'elenco ci sono anche i conti offerti (fuori dall'incasso), così si possono aprire
+  const offConti = ((d.riduzioni && d.riduzioni.conti_offerti) || []).map((r) => ({ ...r, offerto: true }));
+  const tuttiConti = d.conti.concat(offConti).sort((a, b) => (String(b.giorno) + (b.ts || "")).localeCompare(String(a.giorno) + (a.ts || "")));
   if (state.venCat && !cats.find((c) => c.k === state.venCat)) state.venCat = null;
   v.innerHTML = `
   <div class="card hero">
     <div class="label">Venduto al banco ${esc(periodLabel())}, IVA inclusa</div>
     <div class="big">${E(k.incasso)} ${k.incasso ? imp(k.netto) : ""}</div>
     <div class="deltas"><span>${plural(k.conti, "conto", "conti")}</span><span>${N(k.coperti)} coperti</span><span>scontrino medio ${E(k.scontrino_medio)}</span>${k.coperti ? `<span>${E2(k.per_coperto)} a coperto</span>` : ""}</div>
+    ${payBox(null, d.riduzioni, k.incasso)}
   </div>
   ${k.conti ? `${sec(d.granularity === "hour" ? "Venduto per ora" : "Venduto nel tempo", { hour: "ora di chiusura del conto", day: "per giorno", week: "per settimana", month: "per mese" }[d.granularity])}
   <div class="card"><div class="chart-box small"><canvas id="cVen"></canvas></div></div>` : `<div class="empty">Nessun conto in questo periodo.</div>`}
 
   ${catHtml(d.ripartizione, dal !== al)}
 
-  ${listSwitch("venView", [["prodotti", `Prodotti · ${N(d.prodotti.length)}`], ["conti", `Elenco conti · ${N(d.conti.length)}`]])}
+  ${listSwitch("venView", [["prodotti", `Prodotti · ${N(d.prodotti.length)}`], ["conti", `Elenco conti · ${N(tuttiConti.length)}`]])}
   <div id="vProd" ${state.venView === "conti" ? "hidden" : ""}>
     <input class="search" id="vq" type="search" placeholder="Cerca un prodotto…" autocomplete="off">
     <div class="chips" id="vcats" style="padding-top:0;margin-bottom:8px">${[[null, "Tutte", d.prodotti.length], ...cats.map((c) => [c.k, c.k, d.prodotti.filter((r) => r.categoria === c.k).length])].filter(([key, , n]) => !key || n).map(([key, l, n]) => `<button class="chip ${state.venCat === key ? "on" : ""}" data-c="${esc(key ?? "")}">${esc(l)} · ${N(n)}</button>`).join("")}</div>
@@ -1013,11 +1034,11 @@ async function viewVendite(v, alive) {
   };
   const renderConti = (limit) => {
     const q = ($("#vcq").value || "").trim().toLowerCase();
-    const rows = d.conti.filter((r) => !q || (r.cliente || "").toLowerCase().includes(q) || String(r.num) === q);
+    const rows = tuttiConti.filter((r) => !q || (r.cliente || "").toLowerCase().includes(q) || String(r.num) === q || (q === "offerto" && r.offerto));
     $("#vclist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, limit).map((r) => `<div class="li click" data-doc="${r.iddoc}">
-      <div class="t">${esc(r.cliente || "Senza nome")}${r.canale === "Eventi" ? '<span class="tag">evento</span>' : ""}</div>
+      <div class="t">${esc(r.cliente || "Senza nome")}${r.canale === "Eventi" ? '<span class="tag">evento</span>' : ""}${r.offerto ? `<span class="tag warn">${r.sconto ? "offerto con sconto" : "offerto"}</span>` : ""}</div>
       <div class="s">${dal === al ? "" : esc(fmtDay(r.giorno, { weekday: "short" })) + " · "}${r.ts ? hhmm(r.ts) : "senza orario"} · ${esc(r.pagamento)}${perCop(r)} · n. ${esc(r.num)}</div>
-      <div class="v">${E2(r.tot)}${perCopV(r)}</div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="vcmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessun conto</div>`;
+      <div class="v">${E2(r.tot)}${r.offerto ? `<small class="off-v">${r.sconto ? `valeva ${E2(r.lordo)}` : "non incassato"}</small>` : perCopV(r)}</div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="vcmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessun conto</div>`;
     const m = $("#vcmore");
     if (m) m.onclick = () => renderConti(10000);
   };

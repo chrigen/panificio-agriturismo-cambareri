@@ -19,9 +19,17 @@ DITTA_COND = r"""(btrim(COALESCE(d.anagr_nome, '')) ~* '^z ?- ?ditta'
        OR (COALESCE(d.note, '') || ' ' || COALESCE(d.noteinterne, '')) ~* '\mditta\M'
        OR EXISTS (SELECT 1 FROM easyfatt.tdocrighe x WHERE x.iddoc = d.iddoc AND x."desc" ~* 'operai'))"""
 
-def _docs(offerti=False):
-    """Conti al banco. offerti=False: le vendite vere (senza ditte e senza conti «OFFERTO»);
-    offerti=True: solo i conti offerti (non incassati), per mostrarli a parte."""
+OFFERTO_COND = "(upper(btrim(COALESCE(d.pagamento, ''))) = 'OFFERTO')"
+
+
+def _docs(mode="vendite"):
+    """Conti al banco.
+    vendite: le vendite vere (senza ditte e senza conti «OFFERTO»)
+    offerti: solo i conti offerti (fuori dall'incasso, contati a parte come omaggi/sconti)
+    tutti:   tutti i conti (per aprire il dettaglio di qualsiasi conto)"""
+    where = {"vendite": " AND NOT " + DITTA_COND + " AND NOT " + OFFERTO_COND,
+             "offerti": " AND NOT " + DITTA_COND + " AND " + OFFERTO_COND,
+             "tutti": ""}[mode]
     return """
 docs AS (
   SELECT d.iddoc, d.num, d.data, d.dataorastampa AS ts,
@@ -42,15 +50,16 @@ docs AS (
               WHEN btrim(d.anagr_nome) ~* '^z ?-' THEN 'Eventi'
               ELSE 'Altri clienti' END AS canale,
          COALESCE(d.pagam_saldato, 1) AS saldato,
-         COALESCE(d.pagam_importodasaldare, 0)::float8 AS dasaldare
+         COALESCE(d.pagam_importodasaldare, 0)::float8 AS dasaldare,
+         """ + OFFERTO_COND + """ AS offerto
   FROM easyfatt.tdoctestate d
-  WHERE d.tipodoc = 'B' AND NOT """ + DITTA_COND + """
-    AND """ + ("" if offerti else "NOT ") + """(upper(btrim(COALESCE(d.pagamento, ''))) = 'OFFERTO')
+  WHERE d.tipodoc = 'B'""" + where + """
 )"""
 
 
 DOCS = _docs()
-DOCS_OFFERTI = _docs(True)
+DOCS_OFFERTI = _docs("offerti")
+DOCS_TUTTI = _docs("tutti")
 
 # righe dei conti selezionati in `sel`
 RIGHE = """
@@ -332,7 +341,7 @@ def conti(db, dal, al, q=None, canale=None, limit=200):
 
 
 def conto(db, iddoc):
-    head = db.one(with_(DOCS) + "SELECT * FROM docs WHERE iddoc = %(id)s", {"id": iddoc})
+    head = db.one(with_(DOCS_TUTTI) + "SELECT * FROM docs WHERE iddoc = %(id)s", {"id": iddoc})
     if not head:
         return None
     righe = db.all("""
@@ -891,3 +900,49 @@ def offerti(db, dal, al):
     SELECT count(*) AS conti, COALESCE(sum(tot), 0)::float8 AS tot, COALESCE(sum(c.coperti), 0)::float8 AS coperti
     FROM sel LEFT JOIN cop c USING (iddoc)""", {"dal": dal, "al": al})
     return r
+
+
+def riduzioni(db, dal, al):
+    """Omaggi, sconti e arrotondamenti del periodo.
+    - conti «OFFERTO»: fuori dall'incasso. Il valore pagato a prezzo pieno (totale del conto) è un omaggio;
+      se una riga negativa abbassa o azzera il conto, la differenza col valore pieno è uno sconto.
+    - righe negative (sconto, arrotondamento, importo libero) nei conti normali: arrotondamenti, già tolti dall'incasso."""
+    p = {"dal": dal, "al": al}
+    off = db.all(with_(DOCS_OFFERTI, sel(), RIGHE, COPERTI) + """
+    , l AS (SELECT iddoc, COALESCE(sum(importo) FILTER (WHERE importo > 0), 0) AS lordo FROM righe GROUP BY iddoc)
+    SELECT s.iddoc, s.num, s.giorno, s.ts, s.cliente, s.canale, s.servizio, 'Offerto' AS pagamento,
+           s.tot, GREATEST(COALESCE(l.lordo, 0), s.tot) AS lordo, COALESCE(c.coperti, 0) AS coperti
+    FROM sel s LEFT JOIN l USING (iddoc) LEFT JOIN cop c USING (iddoc) ORDER BY s.giorno DESC, s.ts DESC NULLS LAST""", p)
+    arr = db.all(with_(DOCS, sel(), RIGHE) + """
+    SELECT giorno, count(*) AS righe, count(DISTINCT iddoc) AS conti, -sum(importo) AS tot
+    FROM righe WHERE importo < 0 GROUP BY giorno ORDER BY giorno DESC""", p)
+    om = {"conti": 0, "tot": 0.0, "coperti": 0.0}
+    sc = {"conti": 0, "tot": 0.0, "coperti": 0.0}
+    giorni = {}
+    for r in off:
+        g = giorni.setdefault(r["giorno"], {"giorno": r["giorno"], "omaggi": 0.0, "sconti": 0.0, "arrotondamenti": 0.0})
+        omaggio = max(r["tot"], 0)
+        sconto = max(r["lordo"] - r["tot"], 0)
+        r["omaggio"], r["sconto"] = round(omaggio, 2), round(sconto, 2)
+        if omaggio >= 0.005:
+            om["conti"] += 1
+            om["tot"] += omaggio
+            om["coperti"] += r["coperti"] if sconto < 0.005 else 0
+            g["omaggi"] += omaggio
+        if sconto >= 0.005:
+            sc["conti"] += 1
+            sc["tot"] += sconto
+            sc["coperti"] += r["coperti"]
+            g["sconti"] += sconto
+    ar = {"righe": 0, "conti": 0, "tot": 0.0}
+    for r in arr:
+        ar["righe"] += r["righe"]
+        ar["conti"] += r["conti"]
+        ar["tot"] += r["tot"]
+        g = giorni.setdefault(r["giorno"], {"giorno": r["giorno"], "omaggi": 0.0, "sconti": 0.0, "arrotondamenti": 0.0})
+        g["arrotondamenti"] += r["tot"]
+    for d in (om, sc, ar):
+        d["tot"] = round(d["tot"], 2)
+    return {"omaggi": om, "sconti": sc, "arrotondamenti": ar,
+            "per_giorno": sorted(giorni.values(), key=lambda x: x["giorno"], reverse=True),
+            "conti_offerti": off[:1000]}
