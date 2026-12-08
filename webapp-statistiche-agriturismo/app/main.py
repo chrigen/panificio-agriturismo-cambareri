@@ -43,12 +43,16 @@ def _open():
 def _selftest():
     """Controllo all'avvio sui dati veri: riepiloghi nei log con prefisso [selftest]."""
     def out(name, val, t0):
-        print(f"[selftest] {name} {time.time() - t0:.2f}s " + json.dumps(val, default=_default, ensure_ascii=False)[:2500], flush=True)
+        print(f"[selftest] {name} {time.time() - t0:.2f}s " + json.dumps(val, default=_default, ensure_ascii=False)[:4000], flush=True)
     try:
         pool.wait(30)
         today = dt.datetime.now(TZ).date()
         nov = (dt.date(2026, 11, 1), dt.date(2026, 11, 30))
+        rsum = lambda r: {k: (r[k]["tot"], r[k].get("coperti"), r[k]["conti"], [(x["nome"], x["tot"], x["conti"], x["coperti"]) for x in r[k]["sub"]]) for k in ("ristorante", "pizzeria", "eventi", "camere")} | {"totale": r["totale"], "ditte": {k: v for k, v in r["ditte"].items() if k != "banco"}, "ditte_banco": [(b["cliente"], b["n"], round(b["tot"])) for b in r["ditte"]["banco"][:15]]}
         checks = [
+            ("rip_anno", lambda db: rsum(Q.ripartizione(db, dt.date(2026, 1, 1), today))),
+            ("rip_7dic", lambda db: rsum(Q.ripartizione(db, dt.date(2026, 12, 7), dt.date(2026, 12, 7)))),
+            ("kpi_anno", lambda db: Q.kpi(db, dt.date(2026, 1, 1), today)["incasso"]),
             ("ultimo_giorno", lambda db: Q.ultimo_giorno_con_vendite(db, today)),
             ("grafici_anni", lambda db: Q.grafici(db, today)["anni"]),
             ("fatture_anno", lambda db: {k: v for k, v in Q.fatture(db, dt.date(today.year, 1, 1), today).items() if k in ("cur", "prev")}),
