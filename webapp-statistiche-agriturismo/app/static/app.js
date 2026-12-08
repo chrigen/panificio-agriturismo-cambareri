@@ -444,7 +444,8 @@ function alPosto(rid, incasso) {
   if (!rid) return "";
   const meno = ((rid.offerti && rid.offerti.tot) || 0) + ((rid.arrotondamenti && rid.arrotondamenti.tot) || 0);
   if (meno < 0.005) return "";
-  return `<div class="alposto">al posto di <b>${E2(incasso + meno)}</b> · −${E2(meno)} tra conti offerti e arrotondamenti</div>`;
+  const pct = incasso ? new Intl.NumberFormat("it-IT", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(meno / incasso) : "";
+  return `<div class="alposto">al posto di <b>${E2(incasso + meno)}</b> · −${E2(meno)} tra conti offerti e arrotondamenti${pct ? `<span class="tot">Hai scontato in tutto il <b>${pct}</b> dell'incasso</span>` : ""}</div>`;
 }
 
 function payBox(pag, rid, incasso) {

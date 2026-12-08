@@ -17,5 +17,6 @@
   "2.3.0": "Omaggi, sconti e arrotondamenti: i conti offerti azzerati con uno sconto ora mostrano quanto valevano e contano negli sconti; le righe negative (sconto, arrotondamenti) sono gli arrotondamenti del conto, con il totale per giornata. Li vedi sotto l'incasso in Oggi, Vendite e Andamento (con la tabella giorno per giorno), e nel riepilogo del mattino. In Vendite › Elenco conti ci sono anche i conti offerti e a zero, che puoi aprire (cerca «offerto»).",
   "2.3.1": "L'incasso ora si chiama «Incasso pagante»; nel riquadro Coperti vedi anche i coperti dei conti offerti, non conteggiati.",
   "2.3.2": "Omaggi e sconti sono ora un'unica riga «Conti offerti» (valore pieno, non conteggiato nell'incasso), anche nella tabella per giornata di Andamento e nel riepilogo del mattino.",
-  "2.3.3": "Sotto l'incasso pagante c'è una nota in rosso: «al posto di …», cioè quanto sarebbe stato il totale, e quanto è andato tra conti offerti e arrotondamenti."
+  "2.3.3": "Sotto l'incasso pagante c'è una nota in rosso: «al posto di …», cioè quanto sarebbe stato il totale, e quanto è andato tra conti offerti e arrotondamenti.",
+  "2.3.4": "Sotto l'incasso pagante: «Hai scontato in tutto il X% dell'incasso», somma di conti offerti e arrotondamenti."
 }
