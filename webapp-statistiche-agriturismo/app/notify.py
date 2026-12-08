@@ -388,18 +388,50 @@ def announce_version(version):
     emit("app", "versione", f"Nuova versione {version}", testo, url="/#notifiche", dedupe=f"ver:{version}")
 
 
+def check_comande():
+    """Una notifica quando compare una nuova comanda (tavolo aperto) e quando il conto viene chiuso.
+    Parte dai conti creati dopo l'attivazione di questo avviso, solo della giornata in corso."""
+    def base_id(db):
+        b = store.get_setting(db, "comande_base_iddoc")
+        if b is None:
+            m = run(lambda r: r.one("SELECT COALESCE(max(iddoc), 0) AS m FROM easyfatt.tdoctestate WHERE tipodoc = 'B'"))["m"]
+            store.set_setting(db, "comande_base_iddoc", int(m))
+            return int(m)
+        return int(b)
+    base = wrun(base_id)
+    rows = run(lambda db: db.all(Q.with_(Q.DOCS_TUTTI) + r"""
+        SELECT d.iddoc, d.num, d.cliente, d.tot, d.in_corso, d.offerto, d.pagamento, d.ts,
+               (SELECT COALESCE(sum(r.qta), 0) FROM easyfatt.tdocrighe r
+                 WHERE r.iddoc = d.iddoc AND upper(COALESCE(r."desc", '')) LIKE 'COPERT%%')::int AS coperti
+        FROM docs d
+        WHERE d.iddoc > %(b)s AND d.data >= ((now() AT TIME ZONE 'Europe/Rome') - interval '29 hours')::date
+        ORDER BY d.iddoc""", {"b": base}))
+    for r in rows:
+        nome = r["cliente"] or f"Conto n. {r['num']}"
+        cop = f" · {r['coperti']} coperti" if r["coperti"] else ""
+        if r["in_corso"]:
+            emit("comande", "comanda", f"Nuova comanda: {nome}", f"{eur(r['tot'])}{cop} · tavolo aperto",
+                 url="/#vendite", dedupe=f"com:{r['iddoc']}")
+        else:
+            stato = "offerto, non incassato" if r["offerto"] else r["pagamento"]
+            ora = f" alle {r['ts'].strftime('%H:%M')}" if r["ts"] else ""
+            emit("comande", "conto_chiuso", f"Conto chiuso: {nome}", f"{eur(r['tot'])}{cop} · {stato}{ora}",
+                 url="/#vendite", dedupe=f"chi:{r['iddoc']}")
+
+
 def tick():
     now = dt.datetime.now(TZ)
     base = _baseline()
     for name, fn in (("scartate", lambda: check_scartate(base)), ("fornitori", lambda: check_fornitori(base)),
-                     ("riepilogo", lambda: check_riepilogo(now)), ("dati", lambda: check_stale(now))):
+                     ("riepilogo", lambda: check_riepilogo(now)), ("dati", lambda: check_stale(now)),
+                     ("comande", check_comande)):
         try:
             fn()
         except Exception as e:  # noqa: BLE001 - un avviso rotto non deve fermare gli altri
             print(f"[avvisi] {name}: {e!r}", flush=True)
 
 
-def start_scheduler(version=None, every=300):
+def start_scheduler(version=None, every=60):
     def loop():
         time.sleep(20)
         if version:

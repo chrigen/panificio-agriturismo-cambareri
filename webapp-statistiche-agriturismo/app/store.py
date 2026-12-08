@@ -21,6 +21,7 @@ CHANNELS = {
     "fatture": ("Fatture emesse", "fatture"),
     "fornitori": ("Fatture fornitori", "fatture"),
     "sistema": ("Aggiornamento dati", "altro"),
+    "comande": ("Comande e conti chiusi", "vendite"),
     "app": ("Nuove versioni dell'app", None),   # per tutti
 }
 
