@@ -315,29 +315,29 @@ async function viewOggi(v, alive) {
   const k = d.kpi, ws = d.settimana_scorsa, ly = d.anno_scorso, m = d.media_stesso_giorno;
   const dow = GIORNI[(parse(d.giorno).getDay() || 7)].toLowerCase();
   const nothing = !k.conti;
+  const copNd = (k.coperti || 0) - (k.coperti_pranzo || 0) - (k.coperti_cena || 0);
   v.innerHTML = `
   <div class="card hero" data-govendite="prodotti">
     <div class="label">Incasso della giornata, IVA inclusa</div>
-    <div class="big">${E(k.incasso)} ${k.incasso ? imp(k.netto) : ""}</div>
+    <div class="big">${E2(k.incasso)} ${k.incasso ? imp2(k.netto) : ""}</div>
     <div class="deltas">
       ${nothing ? "<span>Nessun conto registrato in questo giorno.</span>" : ""}
       ${!nothing && d.giorno === iso(new Date()) ? "<span><b>Giornata in corso</b>: i confronti sono con giornate intere.</span>" : ""}
-      ${!nothing && ws.conti ? `<span>${delta(k.incasso, ws.incasso, { money: true })} vs ${dow} scorso</span>` : ""}
       ${!nothing && m && m.n ? `<span>${delta(k.incasso, m.incasso)} vs media del ${dow} (${m.n} sett.)</span>` : ""}
       ${!nothing && ly.conti ? `<span>${delta(k.incasso, ly.incasso)} vs un anno fa</span>` : ""}
     </div>
   </div>
   <div class="tiles" data-govendite="conti">
-    ${tile("Coperti", N(k.coperti), ws.conti ? delta(k.coperti, ws.coperti, { label: "vs sett. scorsa" }) : "stima")}
-    ${tile("Conti", N(k.conti), ws.conti ? delta(k.conti, ws.conti, { label: "vs sett. scorsa" }) : "")}
-    ${tile("Scontrino medio", E(k.scontrino_medio), ws.conti ? delta(k.scontrino_medio, ws.scontrino_medio, { label: "vs sett. scorsa" }) : "")}
-    ${tile("Spesa per coperto", E2(k.per_coperto), ws.coperti ? delta(k.per_coperto, ws.per_coperto, { label: "vs sett. scorsa" }) : "")}
+    ${tile("Coperti", N(k.coperti), copNd > 0 ? `${N(copNd)} senza orario` : "")}
+    ${tile("Conti", N(k.conti))}
+    ${tile("Scontrino medio", E2(k.scontrino_medio))}
+    ${tile("Spesa per coperto", E2(k.per_coperto))}
   </div>
   <div class="split" data-govendite="conti">
     ${tile("Pranzo", E(k.pranzo), `${N(k.coperti_pranzo)} coperti`)}
     ${tile("Cena", E(k.cena), `${N(k.coperti_cena)} coperti`)}
   </div>
-  ${k.nd ? `<p class="note">${E(k.nd)} di conti senza orario (non assegnati a pranzo o cena).</p>` : ""}
+  ${k.nd ? `<p class="note">${E2(k.nd)}${copNd > 0 ? ` e ${plural(copNd, "coperto", "coperti")}` : ""} di conti senza orario di stampa: non si sa se pranzo o cena, ma sono nel totale.</p>` : ""}
 
   ${sec("Il mese e l'anno", "rispetto allo stesso periodo dell'anno prima")}
   <div class="tiles">
