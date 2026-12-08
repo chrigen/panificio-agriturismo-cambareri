@@ -1370,12 +1370,13 @@ function settingsMenu() {
     ["notifiche-imp", "Notifiche", pushStatusText()],
     ["account", "Account e sicurezza", `${esc(ME.user.nome || ME.user.email)} · ${ME.user.passkeys ? plural(ME.user.passkeys, "passkey", "passkey") : "nessuna passkey"}${ME.user.totp ? " · codice attivo" : ""}`],
     ...(isStandalone() ? [] : [["installa", "Installa l'app", "icona sulla schermata Home"]]),
+    ...(hasSec("andamento") ? [["reparti", "Reparti per anno", "pizzeria, ristorante, banchetti, feste, ditte"]] : []),
     ...(isOwner() ? [["utenti", "Utenti e permessi", "famiglia e collaboratori"], ["registro", "Registro accessi", "chi è entrato e quando"]] : []),
   ];
   return `${sec("Impostazioni")}<div class="card pad0"><div class="list">${rows.map(([k, t, s]) => `<div class="li click" data-set="${k}"><div class="t">${t}</div><div class="s">${s}</div><div class="v chev">›</div></div>`).join("")}</div></div>`;
 }
 function bindSettings(v) {
-  v.querySelectorAll("[data-set]").forEach((el) => (el.onclick = () => ({ "notifiche-imp": openPushSettings, account: openAccount, installa: openInstall, utenti: openUsers, registro: openLog })[el.dataset.set]()));
+  v.querySelectorAll("[data-set]").forEach((el) => (el.onclick = () => ({ reparti: () => go("reparti"), "notifiche-imp": openPushSettings, account: openAccount, installa: openInstall, utenti: openUsers, registro: openLog })[el.dataset.set]()));
 }
 
 // ---- account: password, passkey, codice

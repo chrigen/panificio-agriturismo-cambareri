@@ -213,12 +213,34 @@ def heatmap(db, dal, al):
     return db.all(sql, {"dal": dal, "al": al})
 
 
+# come contare i pagamenti nel riepilogo (regola di Christian): Da saldare → contanti, Bonifico → carta,
+# Saldo a fine pernottamento e Pagato → metà contanti e metà carta. Il conto singolo mostra sempre il pagamento vero.
+PAGAMENTI_RIPARTITI = {"da saldare": [("Contanti", 1.0)], "bonifico": [("Carta", 1.0)],
+                       "saldo a fine pernottamento": [("Contanti", 0.5), ("Carta", 0.5)],
+                       "pagato": [("Contanti", 0.5), ("Carta", 0.5)]}
+
+
+def _ripartisci_pagamenti(rows):
+    out = {}
+    for r in rows:
+        quote = PAGAMENTI_RIPARTITI.get(str(r["k"]).lower(), [(r["k"], 1.0)])
+        for i, (k, q) in enumerate(quote):
+            o = out.setdefault(k, {"k": k, "conti": 0, "incasso": 0.0, "netto": 0.0})
+            o["conti"] += r["conti"] if i == 0 else 0
+            o["incasso"] += float(r["incasso"] or 0) * q
+            o["netto"] += float(r["netto"] or 0) * q
+    return sorted(out.values(), key=lambda x: -x["incasso"])
+
+
 def breakdown(db, dal, al, field):
     assert field in ("pagamento", "canale", "servizio")
     pdal, pal, _ = prev_range(dal, al)
     sql = with_(DOCS, sel()) + f"SELECT {field} AS k, count(*) AS conti, sum(tot) AS incasso, sum(netto) AS netto FROM sel GROUP BY 1 ORDER BY 3 DESC"
     cur = db.all(sql, {"dal": dal, "al": al})
-    prev = {r["k"]: r for r in db.all(sql, {"dal": pdal, "al": pal})}
+    prevrows = db.all(sql, {"dal": pdal, "al": pal})
+    if field == "pagamento":
+        cur, prevrows = _ripartisci_pagamenti(cur), _ripartisci_pagamenti(prevrows)
+    prev = {r["k"]: r for r in prevrows}
     for r in cur:
         r["prev_incasso"] = prev.get(r["k"], {}).get("incasso", 0)
     return cur

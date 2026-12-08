@@ -24,5 +24,6 @@
   "2.5.0": "Nuovo avviso «Comande e conti chiusi»: una notifica a ogni nuova comanda (tavolo aperto) e quando il conto viene chiuso, con importo, coperti e pagamento. Si può spegnere da Altro › Notifiche.",
   "2.6.0": "L'asporto ora è una voce a parte (conti, pizze e incasso) in Andamento, Oggi e Vendite: la pizzeria conta solo quello servito al tavolo, così pizze e coperti tornano.",
   "2.7.0": "Nuova voce «Eventi a grosso numero»: San Valentino, Pasqua, Pasquetta, 25 Aprile, 1° Maggio, 2 Giugno, Ferragosto (e le feste di Natale) ognuno con conti, persone, adulti e bambini e incasso. Gli eventi privati si chiamano ora «Banchetti».",
-  "2.8.0": "Nuova schermata «Reparti per anno» (da Andamento): per ogni anno l'incasso di pizzeria, asporto, ristorante, banchetti, eventi a grosso numero, camere e ditte, con il totale e il confronto con l'anno prima; sotto il dettaglio festa per festa e dei banchetti."
+  "2.8.0": "Nuova schermata «Reparti per anno» (da Andamento): per ogni anno l'incasso di pizzeria, asporto, ristorante, banchetti, eventi a grosso numero, camere e ditte, con il totale e il confronto con l'anno prima; sotto il dettaglio festa per festa e dei banchetti.",
+  "2.8.1": "Pagamenti sotto l'incasso solo Contanti e Carta: «Da saldare» conta come contanti, «Bonifico» come carta, «Saldo a fine pernottamento» e «Pagato» metà e metà. «Reparti per anno» è anche nel menu Altro."
 }
