@@ -381,6 +381,51 @@ async function viewOggi(v, alive) {
 }
 
 // ------------------------------------------------------------ pagina: Andamento
+// Vendite: riepilogo per categoria (tavoli, eventi, camere)
+function catHtml(rp, periodo) {
+  if (!rp) return "";
+  const P = rp.pizzeria, R = rp.ristorante, Ev = rp.eventi;
+  const riga = (nome, cop, tot, extra = "") => `<div class="ct-row"><span>${nome}${cop != null ? `<small>${plural(cop, "coperto", "coperti")}${extra}</small>` : extra ? `<small>${extra}</small>` : ""}</span><b>${E2(tot)}</b></div>`;
+  const tavoli = P.tot || R.tot ? `<div class="card ct">
+    <div class="ct-h">Tavoli</div>
+    ${riga("Pizzeria", P.coperti, P.tot, ` · ${plural(P.pizze, "pizza", "pizze")}`)}
+    ${riga("Ristorante", R.coperti, R.tot)}
+    <div class="ct-row tot"><span>Totale tavoli<small>${plural(P.coperti + R.coperti, "coperto", "coperti")}</small></span><b>${E2(P.tot + R.tot)}</b></div>
+    <p class="rip-note">Divisione forfettaria: pizze alla pizzeria, primi, secondi e menù al ristorante; coperti pizzeria = numero di pizze; bevande, antipasti, contorni, dolci e coperto in proporzione ai coperti. Il totale è quello esatto dei conti.</p>
+  </div>` : "";
+  const ev = rp.eventi_lista || [];
+  const evRow = (e) => {
+    const chi = e.adulti || e.bambini ? [e.adulti ? plural(e.adulti, "adulto", "adulti") : "", e.bambini ? plural(e.bambini, "bambino", "bambini") : ""].filter(Boolean).join(" · ") : e.coperti ? plural(e.coperti, "persona", "persone") : "persone non indicate";
+    const split = e.pizzeria && e.ristorante ? `pizzeria ${E2(e.pizzeria)} (${N(e.coperti_pizzeria)} cop.) · ristorante ${E2(e.ristorante)} (${N(e.coperti_ristorante)} cop.)` : e.pizzeria ? "pizzeria" : "ristorante";
+    return `<div class="li click" data-doc="${e.iddoc}"><div class="t">${esc(e.nome)}<span class="tag">${esc(e.gruppo)}</span></div>
+      <div class="s wrap">${esc(fmtDay(e.giorno, { weekday: "short", year: periodo }))} · ${chi}${e.menu ? " · menù" : ""}${e.pizze ? ` · ${plural(e.pizze, "pizza", "pizze")}` : ""} · ${split}</div>
+      <div class="v">${E2(e.tot)}${e.coperti ? `<small class="pc">${E2(e.tot / e.coperti)} a persona</small>` : ""}</div></div>`;
+  };
+  const eventi = Ev.tot ? `<div class="card ct">
+    <div class="ct-h">Eventi privati</div>
+    ${riga("Totale eventi", null, Ev.tot, `${plural(Ev.conti, "evento", "eventi")} · ${plural(Ev.coperti, "persona", "persone")}${Ev.adulti || Ev.bambini ? ` (${[Ev.adulti ? plural(Ev.adulti, "adulto", "adulti") : "", Ev.bambini ? plural(Ev.bambini, "bambino", "bambini") : ""].filter(Boolean).join(", ")})` : ""}`)}
+    ${Ev.pizzeria ? riga("di cui pizzeria", Ev.coperti_pizzeria, Ev.pizzeria) : ""}
+    ${Ev.ristorante ? riga("di cui ristorante", Ev.coperti_ristorante, Ev.ristorante) : ""}
+    <div class="ct-sub">${Ev.sub.map((x) => `<div><span>${esc(x.nome)}<small>${plural(x.conti, "evento", "eventi")} · ${plural(x.coperti, "persona", "persone")}</small></span><b>${E2(x.tot)}</b></div>`).join("")}</div>
+  </div>
+  <div class="card pad0"><div class="list" id="evlist">${ev.slice(0, 15).map(evRow).join("")}</div>${ev.length > 15 ? `<button class="more" id="evmore">Mostra tutti gli eventi (${ev.length})</button>` : ""}</div>` : "";
+  const cam = rp.camere_lista || [];
+  const C = rp.camere;
+  const camere = C.tot ? `<div class="card ct">
+    <div class="ct-h">Camere privati</div>
+    ${C.sub.map((x) => riga(x.nome, null, x.tot, plural(x.conti, "conto", "conti"))).join("")}
+    <div class="ct-row tot"><span>Totale camere<small>${plural(C.conti, "conto", "conti")}</small></span><b>${E2(C.tot)}</b></div>
+  </div>
+  <div class="card pad0"><div class="list">${cam.map((c) => `<div class="li"><div class="t">${esc(c.nome)}<span class="tag">${esc(c.struttura)}</span></div>
+    <div class="s wrap">${plural(c.conti, "conto", "conti")} · ${plural(Math.round(c.qta), "notte o persona", "notti o persone")}${c.mezza_pensione ? ` · mezza pensione ${E2(c.mezza_pensione)}` : ""}${c.extra ? ` · consumi ${E2(c.extra)} (vanno a ristorante/pizzeria)` : ""}${periodo ? ` · ${esc(fmtDay(c.dal, { weekday: false }))} – ${esc(fmtDay(c.al, { weekday: false }))}` : ""}</div>
+    <div class="v">${E2(c.tot)}</div></div>`).join("")}</div></div>` : "";
+  const dt = rp.ditte || {};
+  const ditte = dt.banco_n ? `<p class="note">Non contati qui: ${plural(dt.banco_n, "conto", "conti")} di ditte (${E2(dt.banco_tot)}), che sono nelle fatture.</p>` : "";
+  if (!tavoli && !eventi && !camere) return "";
+  window.__evRow = evRow; window.__evAll = ev;
+  return `${sec("Riepilogo per categoria")}${tavoli}${eventi}${camere}${ditte}`;
+}
+
 // incasso diviso per pagamento + nota dei conti offerti (che non sono nell'incasso)
 function payBox(pag, off, incasso) {
   const righe = (pag || []).filter((r) => Math.abs(r.incasso) >= 0.005);
@@ -940,6 +985,8 @@ async function viewVendite(v, alive) {
   ${k.conti ? `${sec(d.granularity === "hour" ? "Venduto per ora" : "Venduto nel tempo", { hour: "ora di chiusura del conto", day: "per giorno", week: "per settimana", month: "per mese" }[d.granularity])}
   <div class="card"><div class="chart-box small"><canvas id="cVen"></canvas></div></div>` : `<div class="empty">Nessun conto in questo periodo.</div>`}
 
+  ${catHtml(d.ripartizione, dal !== al)}
+
   ${listSwitch("venView", [["prodotti", `Prodotti · ${N(d.prodotti.length)}`], ["conti", `Elenco conti · ${N(d.conti.length)}`]])}
   <div id="vProd" ${state.venView === "conti" ? "hidden" : ""}>
     <input class="search" id="vq" type="search" placeholder="Cerca un prodotto…" autocomplete="off">
@@ -979,6 +1026,8 @@ async function viewVendite(v, alive) {
   $("#vcq").oninput = () => renderConti(30);
   v.querySelectorAll("#vcats .chip").forEach((b) => (b.onclick = () => { state.venCat = b.dataset.c || null; v.querySelectorAll("#vcats .chip").forEach((x) => x.classList.toggle("on", x === b)); renderProd(30); }));
   bindListSwitch(v, "venView", { prodotti: "#vProd", conti: "#vConti" });
+  const evm = $("#evmore");
+  if (evm) evm.onclick = () => { $("#evlist").innerHTML = window.__evAll.map(window.__evRow).join(""); evm.remove(); };
   $("#toMenu").onclick = (e) => { e.preventDefault(); go("menu"); };
   v.querySelectorAll("#vlist").forEach((el) => (el.onclick = (e) => { const row = e.target.closest(".prod-row"); if (row) openProdotto(row.dataset.p, dal, al); }));
 

@@ -713,7 +713,7 @@ def ripartizione(db, dal, al):
     (senza coperti: in proporzione al valore di pizze e piatti del ristorante). I totali tornano al centesimo."""
     p = {"dal": dal, "al": al}
     rows = db.all(with_(DOCS, sel()) + """
-    SELECT s.iddoc, s.cliente, s.tot AS doc_tot,
+    SELECT s.iddoc, s.cliente, s.tot AS doc_tot, s.giorno, s.num, s.pagamento,
            COALESCE(NULLIF(btrim(r."desc"), ''), a."desc", '') AS piatto, btrim(COALESCE(a.nomecategoria, '')) AS cat,
            COALESCE(r.qta, 0)::float8 AS qta, COALESCE(r.importoivatoriga, 0)::float8 AS imp
     FROM sel s LEFT JOIN easyfatt.tdocrighe r ON r.iddoc = s.iddoc
@@ -721,7 +721,8 @@ def ripartizione(db, dal, al):
     ORDER BY s.iddoc""", p)
     docs = {}
     for r in rows:
-        docs.setdefault(r["iddoc"], {"cliente": r["cliente"], "tot": r["doc_tot"], "righe": []})
+        docs.setdefault(r["iddoc"], {"cliente": r["cliente"], "tot": r["doc_tot"], "giorno": r["giorno"], "num": r["num"],
+                                     "pagamento": r["pagamento"], "iddoc": r["iddoc"], "righe": []})
         if r["piatto"] or r["imp"]:
             docs[r["iddoc"]]["righe"].append(r)
 
@@ -730,9 +731,12 @@ def ripartizione(db, dal, al):
                        "sub": {"Alla carta": [0.0, 0, 0], "Menù fisso": [0.0, 0, 0], "Menù delle feste": [0.0, 0, 0]}},
         "pizzeria": {"tot": 0.0, "coperti": 0, "conti": 0, "proporzione": 0.0, "pizze": 0,
                      "sub": {"Pizze": [0.0, 0, 0], "Bevande, antipasti e altro (in proporzione)": [0.0, 0, 0]}},
-        "eventi": {"tot": 0.0, "coperti": 0, "conti": 0, "sub": {}},
+        "eventi": {"tot": 0.0, "coperti": 0, "conti": 0, "sub": {}, "pizzeria": 0.0, "ristorante": 0.0,
+                   "coperti_pizzeria": 0, "coperti_ristorante": 0, "adulti": 0, "bambini": 0},
         "camere": {"tot": 0.0, "conti": 0, "sub": {"Mezza pensione privati": [0.0, 0, 0], "Pernottamento": [0.0, 0, 0]}},
     }
+
+    eventi_lista, camere_lista = [], {}
 
     def add(area, sub, amount, cop=0, conto=1):
         s_ = out[area]["sub"].setdefault(sub, [0.0, 0, 0])
@@ -744,7 +748,9 @@ def ripartizione(db, dal, al):
         cliente = doc["cliente"] or ""
         cop_righe = menu_q = n_pizze = v_p = v_r = cam = 0.0
         festivo = has_menu = False
+        adulti = bambini = 0.0
         cam_sub = {}
+        cam_qta = 0.0
         for r in doc["righe"]:
             cat = r["cat"].lower()
             piatto = r["piatto"] or ""
@@ -752,6 +758,7 @@ def ripartizione(db, dal, al):
                 k = "Mezza pensione privati" if re.search(r"mezza\s*pens", piatto, re.I) else "Pernottamento"
                 cam_sub[k] = cam_sub.get(k, 0.0) + r["imp"]
                 cam += r["imp"]
+                cam_qta += r["qta"]
             elif cat == "pizze":
                 n_pizze += r["qta"]
                 v_p += r["imp"]
@@ -761,6 +768,10 @@ def ripartizione(db, dal, al):
                     has_menu = True
                     if re.match(r"men[uù]", piatto, re.I):
                         menu_q += r["qta"]
+                        if re.search(r"bambin|ragazz|baby", piatto, re.I):
+                            bambini += r["qta"]
+                        else:
+                            adulti += r["qta"]
                     if FESTIVI.search(piatto):
                         festivo = True
             elif piatto.upper().startswith("COPERT"):
@@ -768,18 +779,25 @@ def ripartizione(db, dal, al):
         cop = int(round(max(cop_righe, menu_q)))
         for k, v in cam_sub.items():
             add("camere", k, v)
+        resto = doc["tot"] - cam
         if cam_sub:
             out["camere"]["tot"] += cam
             out["camere"]["conti"] += 1
-        resto = doc["tot"] - cam
+            nome = re.sub(r"^(h[ar]|z) ?- ?", "", cliente, flags=re.I).strip() or "Camera"
+            strutt = ("Agriturismo" if re.search(r"agrit|^ha\b", cliente, re.I)
+                      else "Residence" if re.search(r"resid|monolocale|^hr\b", cliente, re.I) else "Altro")
+            c = camere_lista.setdefault(nome.lower(), {"nome": nome, "struttura": strutt, "conti": 0, "tot": 0.0,
+                                                        "mezza_pensione": 0.0, "pernottamento": 0.0, "qta": 0.0, "extra": 0.0,
+                                                        "dal": doc["giorno"], "al": doc["giorno"]})
+            c["conti"] += 1
+            c["tot"] += cam
+            c["mezza_pensione"] += cam_sub.get("Mezza pensione privati", 0.0)
+            c["pernottamento"] += cam_sub.get("Pernottamento", 0.0)
+            c["qta"] += cam_qta
+            c["extra"] += resto
+            c["dal"] = min(c["dal"], doc["giorno"])
+            c["al"] = max(c["al"], doc["giorno"])
         if abs(resto) < 0.005:
-            continue
-        if re.match(r"z ?-", cliente, re.I):          # evento privato
-            g = _gruppo_evento(cliente)
-            add("eventi", g, resto, cop)
-            out["eventi"]["tot"] += resto
-            out["eventi"]["coperti"] += cop
-            out["eventi"]["conti"] += 1
             continue
         neutro = resto - v_p - v_r
         if cop > 0:
@@ -792,6 +810,27 @@ def ripartizione(db, dal, al):
         rcop = cop - pcop
         piz = v_p + neutro * wp
         ris = resto - piz
+        if re.match(r"z ?-", cliente, re.I):          # evento privato: stessa divisione pizzeria/ristorante
+            g = _gruppo_evento(cliente)
+            add("eventi", g, resto, cop)
+            Ev = out["eventi"]
+            Ev["tot"] += resto
+            Ev["coperti"] += cop
+            Ev["conti"] += 1
+            Ev["pizzeria"] += piz
+            Ev["ristorante"] += ris
+            Ev["coperti_pizzeria"] += pcop
+            Ev["coperti_ristorante"] += rcop
+            Ev["adulti"] += adulti
+            Ev["bambini"] += bambini
+            eventi_lista.append({
+                "iddoc": doc["iddoc"], "num": doc["num"], "giorno": doc["giorno"], "gruppo": g,
+                "nome": re.sub(r"^z ?- ?", "", cliente, flags=re.I).strip() or "Evento",
+                "tot": round(resto, 2), "pizzeria": round(piz, 2), "ristorante": round(ris, 2),
+                "coperti": cop, "coperti_pizzeria": pcop, "coperti_ristorante": rcop,
+                "adulti": int(round(adulti)), "bambini": int(round(bambini)), "pizze": int(round(n_pizze)),
+                "menu": has_menu, "pagamento": doc["pagamento"]})
+            continue
         if abs(piz) >= 0.005:
             P = out["pizzeria"]
             P["tot"] += piz
@@ -819,6 +858,14 @@ def ripartizione(db, dal, al):
         if "pizze" in a:
             a["pizze"] = int(round(a["pizze"]))
         res[k] = a
+    for f in ("pizzeria", "ristorante"):
+        res["eventi"][f] = round(res["eventi"][f], 2)
+    res["eventi"]["adulti"] = int(round(res["eventi"]["adulti"]))
+    res["eventi"]["bambini"] = int(round(res["eventi"]["bambini"]))
+    res["eventi_lista"] = sorted(eventi_lista, key=lambda e: (e["giorno"], e["num"] or 0), reverse=True)[:500]
+    res["camere_lista"] = sorted(({**c, "tot": round(c["tot"], 2), "mezza_pensione": round(c["mezza_pensione"], 2),
+                                   "pernottamento": round(c["pernottamento"], 2), "extra": round(c["extra"], 2),
+                                   "qta": round(c["qta"], 1)} for c in camere_lista.values()), key=lambda c: -c["tot"])
     res["totale"] = round(sum(res[k]["tot"] for k in out), 2)
     res["totale_conti"] = round(sum(d["tot"] for d in docs.values()), 2)
 

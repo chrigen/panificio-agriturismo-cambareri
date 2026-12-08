@@ -318,3 +318,13 @@ table.ivat td.good { color: var(--good); }
 .paybox .off b { font-weight: 600; white-space: nowrap; }
 .paybox .off small { display: block; font-size: 12px; opacity: .85; }
 .paybox .off.pct { margin-top: 0; } .paybox .off.pct b { font-weight: 700; }
+/* Vendite: riepilogo per categoria */
+.ct { padding: 14px 16px; margin-bottom: 10px; }
+.ct-h { font-family: var(--serif); font-size: 19px; margin-bottom: 6px; }
+.ct-row { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+.ct-row small { display: block; color: var(--text-3); font-size: 12.5px; }
+.ct-row b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ct-row.tot { border-bottom: 0; font-weight: 700; }
+.ct-sub > div { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0 5px 12px; border-left: 2px solid var(--line); font-size: 14px; margin-top: 4px; }
+.ct-sub small { display: block; color: var(--text-3); font-size: 12px; }
+.ct-sub b { font-weight: 600; white-space: nowrap; }

@@ -378,7 +378,7 @@ def api_ricevute_fornitore(key: str):
 @app.get("/api/vendite")
 def api_vendite(dal: str = None, al: str = None):
     d, a = _range(dal, al)
-    return js(cached(f"vendite:{d}:{a}", lambda: run(Q.vendite, d, a)))
+    return js(cached(f"vendite:{d}:{a}", lambda: run(lambda db: {**Q.vendite(db, d, a), "ripartizione": Q.ripartizione(db, d, a)})))
 
 
 @app.get("/api/vendite/prodotto")
