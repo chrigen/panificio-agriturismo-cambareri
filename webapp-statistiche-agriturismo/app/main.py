@@ -54,6 +54,7 @@ def _selftest():
             ("rip_eventi", lambda db: (lambda r: {"ev": {k: r["eventi"][k] for k in ("tot", "pizzeria", "ristorante", "coperti_pizzeria", "coperti_ristorante", "adulti", "bambini", "conti")}, "lista": [(e["giorno"], e["nome"], e["gruppo"], e["tot"], e["adulti"], e["bambini"], e["coperti"], e["pizzeria"]) for e in r["eventi_lista"][:12]], "camere": [(c["nome"], c["struttura"], c["conti"], c["tot"], c["mezza_pensione"], c["extra"]) for c in r["camere_lista"][:12]]})(Q.ripartizione(db, dt.date(2026, 1, 1), today))),
             ("rid_21nov", lambda db: {k: v for k, v in Q.riduzioni(db, dt.date(2026, 11, 21), dt.date(2026, 11, 21)).items() if k != "conti_offerti"} | {"oggi": Q.kpi(db, dt.date(2026, 11, 21), dt.date(2026, 11, 21))["incasso"]}),
             ("rid_anno", lambda db: (lambda r: {k: r[k] for k in ("omaggi", "sconti", "arrotondamenti")} | {"offerti": [(o["giorno"], o["cliente"], o["tot"], o["lordo"]) for o in r["conti_offerti"][:10]]})(Q.riduzioni(db, dt.date(2026, 1, 1), today))),
+            ("rip_nov", lambda db: rsum(Q.ripartizione(db, dt.date(2026, 11, 1), dt.date(2026, 11, 30)))),
             ("rip_7dic", lambda db: rsum(Q.ripartizione(db, dt.date(2026, 12, 7), dt.date(2026, 12, 7)))),
             ("kpi_anno", lambda db: Q.kpi(db, dt.date(2026, 1, 1), today)["incasso"]),
             ("ultimo_giorno", lambda db: Q.ultimo_giorno_con_vendite(db, today)),
