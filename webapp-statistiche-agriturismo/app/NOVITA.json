@@ -19,5 +19,6 @@
   "2.3.2": "Omaggi e sconti sono ora un'unica riga «Conti offerti» (valore pieno, non conteggiato nell'incasso), anche nella tabella per giornata di Andamento e nel riepilogo del mattino.",
   "2.3.3": "Sotto l'incasso pagante c'è una nota in rosso: «al posto di …», cioè quanto sarebbe stato il totale, e quanto è andato tra conti offerti e arrotondamenti.",
   "2.3.4": "Sotto l'incasso pagante: «Hai scontato in tutto il X% dell'incasso», somma di conti offerti e arrotondamenti.",
-  "2.3.5": "«Scontrino medio» diventa «Media a tavolo», calcolata solo sui tavoli con coperto (anche la spesa per coperto). Nel riquadro Conti vedi anche i conti offerti non conteggiati."
+  "2.3.5": "«Scontrino medio» diventa «Media a tavolo», calcolata solo sui tavoli con coperto (anche la spesa per coperto). Nel riquadro Conti vedi anche i conti offerti non conteggiati.",
+  "2.4.0": "Tavoli in corso: i conti di oggi non ancora stampati e senza pagamento hanno l'etichetta verde «in corso» nell'elenco, sono già nell'incasso (riga «In corso» sotto l'incasso) e nel riquadro Conti vedi quanti sono e quanto valgono. Vanno nel servizio in corso (pranzo o cena)."
 }

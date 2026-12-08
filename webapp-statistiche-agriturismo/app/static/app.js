@@ -257,7 +257,7 @@ function contiList(rows, { limit = 30 } = {}) {
   if (!rows.length) return `<div class="empty">Nessun conto</div>`;
   const id = "cl" + Math.random().toString(36).slice(2, 7);
   const item = (r) => `<div class="li click" data-doc="${r.iddoc}">
-      <div class="t">${esc(r.cliente || "Senza nome")}${r.canale === "Eventi" ? '<span class="tag">evento</span>' : ""}${r.saldato === 0 && r.dasaldare > 0 ? '<span class="tag warn">da saldare</span>' : ""}</div>
+      <div class="t">${esc(r.cliente || "Senza nome")}${r.in_corso ? '<span class="tag live">in corso</span>' : ""}${r.canale === "Eventi" ? '<span class="tag">evento</span>' : ""}${r.saldato === 0 && r.dasaldare > 0 ? '<span class="tag warn">da saldare</span>' : ""}</div>
       <div class="s">${r.ts ? hhmm(r.ts) + " · " : ""}${esc(r.pagamento)}${perCop(r)} · n. ${esc(r.num)}</div>
       <div class="v">${E2(r.tot)}${perCopV(r)}</div></div>`;
   setTimeout(() => {
@@ -334,7 +334,7 @@ async function viewOggi(v, alive) {
   </div>
   <div class="tiles" data-govendite="conti">
     ${tile("Coperti", N(k.coperti), `${rp && (rp.pizzeria.coperti || rp.ristorante.coperti) ? `${N(rp.ristorante.coperti)} ristorante · ${N(rp.pizzeria.coperti)} pizzeria` : ""}${copOff ? `<span class="was prevline" style="color:var(--bad)">+ ${plural(copOff, "coperto offerto", "coperti offerti")} non conteggiati</span>` : ""}`)}
-    ${tile("Conti", N(k.conti), contiOff ? `<span class="was prevline" style="color:var(--bad)">+ ${plural(contiOff, "conto offerto", "conti offerti")} non conteggiati</span>` : "")}
+    ${tile("Conti", N(k.conti), (k.in_corso ? `<span class="was" style="color:var(--good)">di cui ${N(k.in_corso)} in corso (${E2(k.in_corso_tot)})</span>` : "") + (contiOff ? `<span class="was prevline" style="color:var(--bad)">+ ${plural(contiOff, "conto offerto", "conti offerti")} non conteggiati</span>` : ""))}
     ${tile("Media a tavolo", E2(k.media_tavolo), k.tavoli_cop ? `su ${plural(k.tavoli_cop, "tavolo", "tavoli")} con coperto` : "")}
     ${tile("Spesa per coperto", E2(k.per_coperto))}
   </div>
@@ -1048,8 +1048,8 @@ async function viewVendite(v, alive) {
     const q = ($("#vcq").value || "").trim().toLowerCase();
     const rows = tuttiConti.filter((r) => !q || (r.cliente || "").toLowerCase().includes(q) || String(r.num) === q || (q === "offerto" && r.offerto));
     $("#vclist").innerHTML = rows.length ? `<div class="list">${rows.slice(0, limit).map((r) => `<div class="li click" data-doc="${r.iddoc}">
-      <div class="t">${esc(r.cliente || "Senza nome")}${r.canale === "Eventi" ? '<span class="tag">evento</span>' : ""}${r.offerto ? `<span class="tag warn">offerto</span>` : ""}</div>
-      <div class="s">${dal === al ? "" : esc(fmtDay(r.giorno, { weekday: "short" })) + " · "}${r.ts ? hhmm(r.ts) : "senza orario"} · ${esc(r.pagamento)}${perCop(r)} · n. ${esc(r.num)}</div>
+      <div class="t">${esc(r.cliente || "Senza nome")}${r.in_corso ? '<span class="tag live">in corso</span>' : ""}${r.canale === "Eventi" ? '<span class="tag">evento</span>' : ""}${r.offerto ? `<span class="tag warn">offerto</span>` : ""}</div>
+      <div class="s">${dal === al ? "" : esc(fmtDay(r.giorno, { weekday: "short" })) + " · "}${r.ts ? hhmm(r.ts) : r.in_corso ? "ancora aperto" : "senza orario"}${r.in_corso ? "" : ` · ${esc(r.pagamento)}`}${perCop(r)} · n. ${esc(r.num)}</div>
       <div class="v">${E2(r.tot)}${r.offerto ? `<small class="off-v">valeva ${E2(r.lordo)}, non incassato</small>` : perCopV(r)}</div></div>`).join("")}</div>${rows.length > limit ? `<button class="more" id="vcmore">Mostra tutti (${rows.length})</button>` : ""}` : `<div class="empty">Nessun conto</div>`;
     const m = $("#vcmore");
     if (m) m.onclick = () => renderConti(10000);
@@ -1089,7 +1089,7 @@ async function openProdotto(nome, dal, al) {
     const q = rows.reduce((s, r) => s + r.qta, 0), t = rows.reduce((s, r) => s + r.importo, 0);
     openSheet(`<h3>${esc(nome)}</h3>
       <div class="meta">${esc(fmtRange(dal, al))} · ${dec1.format(q)} pz in ${plural(rows.length, "conto", "conti")} · <b>${E2(t)}</b> IVA inclusa</div>
-      <table>${rows.map((r) => `<tr data-doc="${r.iddoc}" style="cursor:pointer"><td>${esc(r.cliente || "Senza nome")}<br><small style="color:var(--text-3)">${esc(fmtDay(r.giorno, { year: dal.slice(0, 4) !== al.slice(0, 4) }))}${r.ts ? " · " + hhmm(r.ts) : ""} · n. ${esc(r.num)}</small></td>
+      <table>${rows.map((r) => `<tr data-doc="${r.iddoc}" style="cursor:pointer"><td>${esc(r.cliente || "Senza nome")}${r.in_corso ? '<span class="tag live">in corso</span>' : ""}<br><small style="color:var(--text-3)">${esc(fmtDay(r.giorno, { year: dal.slice(0, 4) !== al.slice(0, 4) }))}${r.ts ? " · " + hhmm(r.ts) : ""} · n. ${esc(r.num)}</small></td>
         <td class="n">${dec1.format(r.qta)} × <small class="unit">${r.qta ? E2(r.importo / r.qta) : ""}</small></td><td class="n">${E2(r.importo)}</td></tr>`).join("")}</table>
       <p class="note">Tocca un conto per aprirlo.</p>`);
   } catch (err) {
@@ -1257,7 +1257,7 @@ async function viewAltro(v, alive) {
 function contiListWithDay(rows) {
   if (!rows.length) return `<div class="empty">Nessun conto trovato</div>`;
   return `<div class="list">${rows.map((r) => `<div class="li click" data-doc="${r.iddoc}">
-    <div class="t">${esc(r.cliente || "Senza nome")}</div>
+    <div class="t">${esc(r.cliente || "Senza nome")}${r.in_corso ? '<span class="tag live">in corso</span>' : ""}</div>
     <div class="s">${esc(fmtDay(r.giorno, { year: true }))}${r.ts ? " · " + hhmm(r.ts) : ""} · ${esc(r.pagamento)}${perCop(r)}</div>
     <div class="v">${E2(r.tot)}${perCopV(r)}</div></div>`).join("")}</div>${rows.length >= 200 ? '<div class="empty">Mostro i 200 conti più recenti: restringi la ricerca o il periodo.</div>' : ""}`;
 }

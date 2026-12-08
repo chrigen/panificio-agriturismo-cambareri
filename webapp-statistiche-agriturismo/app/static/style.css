@@ -332,3 +332,4 @@ table.ivat td.good { color: var(--good); }
 table.ivat tr.tot td { font-weight: 700; border-top: 2px solid var(--text); } table.ivat tr.click { cursor: pointer; }
 .alposto { color: var(--bad); font-size: 13.5px; margin: -2px 0 6px; position: relative; }
 .alposto .tot { display: block; font-size: 15px; margin-top: 3px; }
+.tag.live { background: #e3f1e6; color: var(--good); }

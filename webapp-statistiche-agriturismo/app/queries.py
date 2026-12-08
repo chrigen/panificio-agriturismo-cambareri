@@ -20,6 +20,10 @@ DITTA_COND = r"""(btrim(COALESCE(d.anagr_nome, '')) ~* '^z ?- ?ditta'
        OR EXISTS (SELECT 1 FROM easyfatt.tdocrighe x WHERE x.iddoc = d.iddoc AND x."desc" ~* 'operai'))"""
 
 OFFERTO_COND = "(upper(btrim(COALESCE(d.pagamento, ''))) = 'OFFERTO')"
+# tavolo ancora aperto: conto della giornata di servizio corrente, non stampato e senza pagamento
+ORA_ROMA = "(now() AT TIME ZONE 'Europe/Rome')"
+IN_CORSO = ("(d.dataorastampa IS NULL AND NULLIF(btrim(d.pagamento), '') IS NULL AND d.data = (" + ORA_ROMA
+            + " - interval '5 hours')::date)")
 
 
 def _docs(mode="vendite"):
@@ -38,11 +42,13 @@ docs AS (
          CASE WHEN d.dataorastampa IS NOT NULL AND extract(hour FROM d.dataorastampa) < 5
                    AND d.dataorastampa::date = d.data
               THEN d.data - 1 ELSE d.data END AS giorno,
-         CASE WHEN d.dataorastampa IS NULL THEN 'Cena'   -- a pranzo il conto si stampa sempre; senza stampa è cena
+         CASE WHEN """ + IN_CORSO + """ THEN CASE WHEN extract(hour FROM """ + ORA_ROMA + """) BETWEEN 5 AND 16 THEN 'Pranzo' ELSE 'Cena' END
+              WHEN d.dataorastampa IS NULL THEN 'Cena'   -- a pranzo il conto si stampa sempre; senza stampa è cena
               WHEN extract(hour FROM d.dataorastampa) >= 5 AND extract(hour FROM d.dataorastampa) < 17 THEN 'Pranzo'
               ELSE 'Cena' END AS servizio,
          btrim(COALESCE(d.anagr_nome, '')) AS cliente,
-         CASE WHEN NULLIF(btrim(d.pagamento), '') IS NULL THEN 'Contanti'   -- senza pagamento = contanti (regola di Christian)
+         CASE WHEN """ + IN_CORSO + """ THEN 'In corso'
+              WHEN NULLIF(btrim(d.pagamento), '') IS NULL THEN 'Contanti'   -- senza pagamento = contanti (regola di Christian)
               WHEN d.pagamento ~* 'carta|bancomat|pos' THEN 'Carta'
               ELSE initcap(lower(btrim(d.pagamento))) END AS pagamento,
          CASE WHEN btrim(d.anagr_nome) ILIKE 'tavolo%%' THEN 'Tavoli'
@@ -51,7 +57,8 @@ docs AS (
               ELSE 'Altri clienti' END AS canale,
          COALESCE(d.pagam_saldato, 1) AS saldato,
          COALESCE(d.pagam_importodasaldare, 0)::float8 AS dasaldare,
-         """ + OFFERTO_COND + """ AS offerto
+         """ + OFFERTO_COND + """ AS offerto,
+         """ + IN_CORSO + """ AS in_corso
   FROM easyfatt.tdoctestate d
   WHERE d.tipodoc = 'B'""" + where + """
 )"""
@@ -130,6 +137,8 @@ def kpi(db, dal, al):
            COALESCE(sum(c.coperti) FILTER (WHERE servizio = 'Pranzo'), 0) AS coperti_pranzo,
            COALESCE(sum(c.coperti) FILTER (WHERE servizio = 'Cena'), 0) AS coperti_cena,
            count(*) FILTER (WHERE c.coperti > 0) AS tavoli_cop,
+           count(*) FILTER (WHERE in_corso) AS in_corso,
+           COALESCE(sum(tot) FILTER (WHERE in_corso), 0) AS in_corso_tot,
            COALESCE(sum(tot) FILTER (WHERE c.coperti > 0), 0) AS incasso_cop,
            (SELECT COALESCE(sum(qta), 0) FROM righe WHERE categoria = 'Pizze') AS pizze
     FROM sel LEFT JOIN cop c USING (iddoc)
@@ -337,7 +346,7 @@ def conti(db, dal, al, q=None, canale=None, limit=200):
     if canale:
         cond += " AND canale = %(canale)s"
     sql = with_(DOCS, sel(cond), RIGHE, COPERTI) + """
-    SELECT iddoc, num, giorno, ts, cliente, canale, servizio, pagamento, tot, netto, c.coperti, saldato, dasaldare
+    SELECT iddoc, num, giorno, ts, cliente, canale, servizio, pagamento, tot, netto, c.coperti, saldato, dasaldare, in_corso
     FROM sel LEFT JOIN cop c USING (iddoc) ORDER BY giorno DESC, ts DESC NULLS LAST, iddoc DESC LIMIT %(lim)s
     """
     return db.all(sql, {"dal": dal, "al": al, "q": f"%{q}%" if q else None, "qn": q,
