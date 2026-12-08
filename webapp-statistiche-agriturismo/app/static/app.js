@@ -71,6 +71,7 @@ function presetRange(key) {
 }
 const state = {
   tab: "oggi",
+  repAnno: new Date().getFullYear(),
   preset: store.get("preset", "30g"),
   custom: store.get("custom", null),
   giorno: null,
@@ -135,6 +136,14 @@ function renderPeriodBar() {
     return;
   }
   if (state.tab === "fatture") { renderYearBar(bar); return; }
+  if (state.tab === "reparti") {
+    const cy = new Date().getFullYear();
+    const ys = [];
+    for (let y = cy; y >= Math.min(cy, state.primoAnno || cy - 6); y--) ys.push(y);
+    bar.innerHTML = `<div class="chips">${ys.map((y) => `<button class="chip ${state.repAnno === y ? "on" : ""}" data-ra="${y}">${y === cy ? `${y} · in corso` : y}</button>`).join("")}</div>`;
+    bar.querySelectorAll("[data-ra]").forEach((b) => (b.onclick = () => { state.repAnno = +b.dataset.ra; show(); }));
+    return;
+  }
   if (state.tab === "vendite") { renderVenBar(bar); return; }
   const [dal, al] = period();
   bar.innerHTML = `<div class="chips">${PRESETS.map(([k, l]) => `<button class="chip ${state.preset === k ? "on" : ""}" data-p="${k}">${l}</button>`).join("")}</div>
@@ -530,6 +539,63 @@ function ivaHtml(iv) {
   </div></div>${mesi}
   <p class="note">Cifre indicative dai dati di Easyfatt e del registro SdI, note di credito sottratte: per la liquidazione fa fede il commercialista.</p>`;
 }
+// Reparti per anno: quanto ha incassato ogni reparto, con lo stesso periodo dell'anno prima
+async function viewReparti(v, alive) {
+  const d = await api("reparti", { anno: state.repAnno });
+  if (!alive()) return;
+  destroyCharts();
+  const C = d.cur, P = d.prev;
+  const pctF = (x, t) => (t ? pct0.format(x / t) : "");
+  const dl = (a, b) => (b ? delta(a, b) : `<span class="was">—</span>`);
+  const annoP = d.anno - 1;
+  const righe = [
+    ["Pizzeria (al tavolo)", "pizzeria", (r) => plural(r.coperti, "coperto", "coperti")],
+    ["Asporto", "asporto", (r) => plural(r.conti, "conto", "conti")],
+    ["Ristorante", "ristorante", (r) => plural(r.coperti, "coperto", "coperti")],
+    ["Banchetti", "eventi", (r) => `${plural(r.conti, "evento", "eventi")} · ${plural(r.coperti, "persona", "persone")}`],
+    ["Eventi a grosso numero", "feste", (r) => plural(r.coperti, "persona", "persone")],
+    ["Camere privati", "camere", (r) => plural(r.conti, "conto", "conti")],
+  ];
+  const totAnno = C.totale + (C.ditte.fatture_tot || 0), totPrev = P.totale + (P.ditte.fatture_tot || 0);
+  const row = (nome, meta, a, b, tot, cls = "") => `<tr class="${cls}"><td>${nome}${meta ? `<small>${meta}</small>` : ""}</td><td>${E(a)}<small>${pctF(a, tot)}</small></td><td>${dl(a, b)}<small>${E(b)} nel ${annoP}</small></td></tr>`;
+  const feste = (C.feste_lista || []);
+  const festeP = Object.fromEntries((P.feste_lista || []).map((f) => [f.nome, f]));
+  const banch = C.eventi.sub || [];
+  const banchP = Object.fromEntries((P.eventi.sub || []).map((x) => [x.nome, x]));
+  v.innerHTML = `
+  <div class="card hero">
+    <div class="label">Totale ${d.anno}${d.al.slice(5) !== "12-31" ? ` fino al ${esc(fmtDay(d.al, { weekday: false }))}` : ""}, IVA inclusa</div>
+    <div class="big">${E(totAnno)}</div>
+    <div class="deltas"><span>${dl(totAnno, totPrev)} vs ${E(totPrev)} nello stesso periodo del ${annoP}</span>
+    <span>banco pagato ${E(C.totale)} + ditte ${E(C.ditte.fatture_tot)}</span></div>
+  </div>
+
+  ${sec("Per reparto", `confronto con ${esc(fmtRange(d.prev_dal, d.prev_al))}`)}
+  <div class="card pad0"><table class="reptab">
+    <tr><th>Reparto</th><th>${d.anno}</th><th>vs ${annoP}</th></tr>
+    ${righe.map(([nome, k, meta]) => row(nome, meta(C[k]), C[k].tot, P[k].tot, totAnno)).join("")}
+    ${row("Totale al banco", "incasso pagato", C.totale, P.totale, totAnno, "sub")}
+    ${row("Ditte (fatture /A)", `${plural(C.ditte.fatture_n, "fattura", "fatture")} · ${plural(C.ditte.clienti, "cliente", "clienti")}`, C.ditte.fatture_tot, P.ditte.fatture_tot, totAnno)}
+    ${row(`Totale ${d.anno}`, "", totAnno, totPrev, totAnno, "tot")}
+  </table></div>
+
+  ${feste.length ? `${sec("Eventi a grosso numero", "festa per festa")}
+  <div class="card pad0"><table class="reptab">
+    <tr><th>Festa</th><th>${d.anno}</th><th>vs ${annoP}</th></tr>
+    ${feste.map((f) => { const q = festeP[f.nome]; return `<tr><td>${esc(f.nome)}<small>${esc(f.giorni.map((g) => fmtDay(g, { weekday: false })).join(", "))} · ${plural(f.coperti, "persona", "persone")}${f.adulti || f.bambini ? ` (${N(f.adulti)} adulti, ${N(f.bambini)} bambini)` : ""}${f.coperti ? ` · ${E2(f.tot / f.coperti)} a persona` : ""}</small></td><td>${E(f.tot)}</td><td>${q ? dl(f.tot, q.tot) : '<span class="was">—</span>'}<small>${q ? `${E(q.tot)} · ${plural(q.coperti, "persona", "persone")}` : "non c'era"}</small></td></tr>`; }).join("")}
+    ${row("Totale feste", plural(C.feste.coperti, "persona", "persone"), C.feste.tot, P.feste.tot, 0, "tot")}
+  </table></div>` : ""}
+
+  ${banch.length ? `${sec("Banchetti", "per tipo")}
+  <div class="card pad0"><table class="reptab">
+    <tr><th>Tipo</th><th>${d.anno}</th><th>vs ${annoP}</th></tr>
+    ${banch.map((x) => { const q = banchP[x.nome]; return `<tr><td>${esc(x.nome)}<small>${plural(x.conti, "evento", "eventi")} · ${plural(x.coperti, "persona", "persone")}</small></td><td>${E(x.tot)}</td><td>${q ? dl(x.tot, q.tot) : '<span class="was">—</span>'}<small>${q ? E(q.tot) : "—"}</small></td></tr>`; }).join("")}
+  </table></div>` : ""}
+
+  <p class="note">Pizzeria e ristorante con la divisione forfettaria per coperti; banchetti = conti «Z - …»; feste = menù della festa o menù fisso nel giorno della festa; conti offerti e conti di ditte esclusi dal banco. ${d.anno === new Date().getFullYear() ? "Anno in corso: il confronto è con lo stesso periodo dell'anno prima." : ""}</p>
+  ${versionLine()}`;
+}
+
 async function viewAndamento(v, alive) {
   const [dal, al] = period();
   const d = await api("andamento", { dal, al });
@@ -562,6 +628,7 @@ async function viewAndamento(v, alive) {
     ${tile("Pizze", N(c.pizze), vs(c.pizze, p.pizze))}
   </div>
 
+  <button class="linkcard" id="goReparti"><b>Reparti per anno</b><span>pizzeria, ristorante, banchetti, feste e ditte, anno per anno ›</span></button>
   ${ripHtml(d.ripartizione)}
   ${ridHtml(d.riduzioni)}
 
@@ -1589,8 +1656,8 @@ async function checkVersion() {
 }
 
 // ------------------------------------------------------------ navigazione
-const VIEWS = { oggi: ["Oggi", viewOggi], andamento: ["Andamento", viewAndamento], grafici: ["Grafici", viewGrafici], vendite: ["Vendite", viewVendite], menu: ["Analisi del menù", viewMenu], fatture: ["Fatture", viewFatture], altro: ["Altro", viewAltro], notifiche: ["Avvisi", viewNotifiche] };
-const allowedTab = (t) => (t === "altro" || t === "notifiche" ? true : hasSec(t === "menu" ? "vendite" : t));
+const VIEWS = { reparti: ["Reparti per anno", viewReparti], oggi: ["Oggi", viewOggi], andamento: ["Andamento", viewAndamento], grafici: ["Grafici", viewGrafici], vendite: ["Vendite", viewVendite], menu: ["Analisi del menù", viewMenu], fatture: ["Fatture", viewFatture], altro: ["Altro", viewAltro], notifiche: ["Avvisi", viewNotifiche] };
+const allowedTab = (t) => (t === "altro" || t === "notifiche" ? true : hasSec(t === "menu" ? "vendite" : t === "reparti" ? "andamento" : t));
 const firstTab = () => ["oggi", "andamento", "grafici", "vendite", "fatture"].find(allowedTab) || "altro";
 let seq = 0;
 async function show() {
@@ -1598,7 +1665,7 @@ async function show() {
   const my = ++seq;
   const [title, fn] = VIEWS[state.tab];
   $("#title").textContent = title;
-  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === (state.tab === "menu" ? "vendite" : state.tab)));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === (state.tab === "menu" ? "vendite" : state.tab === "reparti" ? "andamento" : state.tab)));
   $("#bell").classList.toggle("on", state.tab === "notifiche");
   renderPeriodBar();
   const v = $("#view");
@@ -1622,6 +1689,7 @@ function go(tab) {
 }
 document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => go(t.dataset.tab)));
 $("#bell").onclick = () => go("notifiche");
+document.addEventListener("click", (e) => { if (e.target.closest("#goReparti")) go("reparti"); });
 window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (VIEWS[h] && h !== state.tab) go(h); });
 
 async function loadSync() {

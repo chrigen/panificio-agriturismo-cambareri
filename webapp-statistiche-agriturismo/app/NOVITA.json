@@ -23,5 +23,6 @@
   "2.4.0": "Tavoli in corso: i conti di oggi non ancora stampati e senza pagamento hanno l'etichetta verde «in corso» nell'elenco, sono già nell'incasso (riga «In corso» sotto l'incasso) e nel riquadro Conti vedi quanti sono e quanto valgono. Vanno nel servizio in corso (pranzo o cena).",
   "2.5.0": "Nuovo avviso «Comande e conti chiusi»: una notifica a ogni nuova comanda (tavolo aperto) e quando il conto viene chiuso, con importo, coperti e pagamento. Si può spegnere da Altro › Notifiche.",
   "2.6.0": "L'asporto ora è una voce a parte (conti, pizze e incasso) in Andamento, Oggi e Vendite: la pizzeria conta solo quello servito al tavolo, così pizze e coperti tornano.",
-  "2.7.0": "Nuova voce «Eventi a grosso numero»: San Valentino, Pasqua, Pasquetta, 25 Aprile, 1° Maggio, 2 Giugno, Ferragosto (e le feste di Natale) ognuno con conti, persone, adulti e bambini e incasso. Gli eventi privati si chiamano ora «Banchetti»."
+  "2.7.0": "Nuova voce «Eventi a grosso numero»: San Valentino, Pasqua, Pasquetta, 25 Aprile, 1° Maggio, 2 Giugno, Ferragosto (e le feste di Natale) ognuno con conti, persone, adulti e bambini e incasso. Gli eventi privati si chiamano ora «Banchetti».",
+  "2.8.0": "Nuova schermata «Reparti per anno» (da Andamento): per ogni anno l'incasso di pizzeria, asporto, ristorante, banchetti, eventi a grosso numero, camere e ditte, con il totale e il confronto con l'anno prima; sotto il dettaglio festa per festa e dei banchetti."
 }

@@ -139,6 +139,7 @@ PUBLIC = ("/login", "/manifest.webmanifest", "/sw.js", "/healthz", "/api/version
 API_SECTIONS = {
     "/api/oggi": {"oggi"},
     "/api/andamento": {"andamento"},
+    "/api/reparti": {"andamento"},
     "/api/grafici": {"grafici"},
     "/api/menu": {"vendite"},
     "/api/vendite": {"vendite"},
@@ -293,6 +294,29 @@ def api_oggi(giorno: str = None):
     else:
         g = cached(f"last:{today}", lambda: run(Q.ultimo_giorno_con_vendite, today)) or today
     return js(cached(f"oggi:{g}", lambda: run(lambda db: {**Q.oggi(db, g), "ripartizione": Q.ripartizione(db, g, g), "riduzioni": Q.riduzioni(db, g, g)})))
+
+
+@app.get("/api/reparti")
+def api_reparti(anno: int = None):
+    """Quadro per reparto di un anno (fino a oggi se è l'anno in corso), con lo stesso periodo dell'anno prima."""
+    oggi = dt.datetime.now(TZ).date()
+    y = anno or oggi.year
+    if y < 2000 or y > oggi.year:
+        raise HTTPException(400, "anno non valido")
+    dal, al = dt.date(y, 1, 1), min(dt.date(y, 12, 31), oggi)
+    pdal = dt.date(y - 1, 1, 1)
+    pal = al.replace(year=y - 1) if not (al.month == 2 and al.day == 29) else dt.date(y - 1, 2, 28)
+
+    def build(db):
+        cur = Q.ripartizione(db, dal, al)
+        prev = Q.ripartizione(db, pdal, pal)
+        for r in (cur, prev):
+            r.pop("eventi_lista", None)
+            r.pop("camere_lista", None)
+            r["ditte"].pop("banco", None)
+        return {"anno": y, "dal": dal, "al": al, "prev_dal": pdal, "prev_al": pal, "cur": cur, "prev": prev,
+                "kpi": Q.kpi(db, dal, al), "kpi_prev": Q.kpi(db, pdal, pal)}
+    return js(cached(f"reparti:{y}:{al}", lambda: run(build)))
 
 
 @app.get("/api/andamento")
