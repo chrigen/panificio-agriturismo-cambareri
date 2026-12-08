@@ -325,6 +325,7 @@ async function viewOggi(v, alive) {
   <div class="card hero" data-govendite="prodotti">
     <div class="label">Incasso pagante della giornata, IVA inclusa</div>
     <div class="big">${E2(k.incasso)} ${k.incasso ? imp2(k.netto) : ""}</div>
+    ${alPosto(d.riduzioni, k.incasso)}
     ${payBox(d.pagamenti, d.riduzioni, k.incasso)}
     <div class="deltas">
       ${nothing ? "<span>Nessun conto registrato in questo giorno.</span>" : ""}
@@ -438,6 +439,14 @@ function catHtml(rp, periodo) {
 }
 
 // incasso diviso per pagamento + nota dei conti offerti (che non sono nell'incasso)
+// nota rossa sotto l'incasso pagante: quanto sarebbe stato senza conti offerti e arrotondamenti
+function alPosto(rid, incasso) {
+  if (!rid) return "";
+  const meno = ((rid.offerti && rid.offerti.tot) || 0) + ((rid.arrotondamenti && rid.arrotondamenti.tot) || 0);
+  if (meno < 0.005) return "";
+  return `<div class="alposto">al posto di <b>${E2(incasso + meno)}</b> · −${E2(meno)} tra conti offerti e arrotondamenti</div>`;
+}
+
 function payBox(pag, rid, incasso) {
   const righe = (pag || []).filter((r) => Math.abs(r.incasso) >= 0.005);
   const of = rid && rid.offerti && rid.offerti.conti ? rid.offerti : null;
@@ -520,6 +529,7 @@ async function viewAndamento(v, alive) {
   <div class="card hero">
     <div class="label">Incasso pagante al banco del periodo, IVA inclusa (ditte escluse)</div>
     <div class="big">${E(c.incasso)} ${imp(c.netto)}</div>
+    ${alPosto(d.riduzioni, c.incasso)}
     ${payBox(d.pagamenti, d.riduzioni, c.incasso)}
     <div class="deltas"><span>${delta(c.incasso, p.incasso, { money: true })} vs ${E(p.incasso)} nel ${annoPrima}</span><span>confronto con ${prevLabel}${(al && parse(al) - parse(dal) <= 31 * 864e5) ? ", stessi giorni della settimana" : ""}</span></div>
   </div>
@@ -1000,6 +1010,7 @@ async function viewVendite(v, alive) {
     <div class="label">Venduto pagante al banco ${esc(periodLabel())}, IVA inclusa</div>
     <div class="big">${E(k.incasso)} ${k.incasso ? imp(k.netto) : ""}</div>
     <div class="deltas"><span>${plural(k.conti, "conto", "conti")}</span><span>${N(k.coperti)} coperti</span><span>scontrino medio ${E(k.scontrino_medio)}</span>${k.coperti ? `<span>${E2(k.per_coperto)} a coperto</span>` : ""}</div>
+    ${alPosto(d.riduzioni, k.incasso)}
     ${payBox(null, d.riduzioni, k.incasso)}
   </div>
   ${k.conti ? `${sec(d.granularity === "hour" ? "Venduto per ora" : "Venduto nel tempo", { hour: "ora di chiusura del conto", day: "per giorno", week: "per settimana", month: "per mese" }[d.granularity])}
