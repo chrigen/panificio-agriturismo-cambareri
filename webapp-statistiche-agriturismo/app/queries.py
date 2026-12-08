@@ -753,6 +753,7 @@ def ripartizione(db, dal, al):
                        "sub": {"Alla carta": [0.0, 0, 0], "Menù fisso": [0.0, 0, 0], "Menù delle feste": [0.0, 0, 0]}},
         "pizzeria": {"tot": 0.0, "coperti": 0, "conti": 0, "proporzione": 0.0, "pizze": 0,
                      "sub": {"Pizze": [0.0, 0, 0], "Bevande, antipasti e altro (in proporzione)": [0.0, 0, 0]}},
+        "asporto": {"tot": 0.0, "conti": 0, "pizze": 0, "sub": {"Pizze": [0.0, 0, 0], "Altro (bibite, fritti…)": [0.0, 0, 0]}},
         "eventi": {"tot": 0.0, "coperti": 0, "conti": 0, "sub": {}, "pizzeria": 0.0, "ristorante": 0.0,
                    "coperti_pizzeria": 0, "coperti_ristorante": 0, "adulti": 0, "bambini": 0},
         "camere": {"tot": 0.0, "conti": 0, "sub": {"Mezza pensione privati": [0.0, 0, 0], "Pernottamento": [0.0, 0, 0]}},
@@ -852,6 +853,14 @@ def ripartizione(db, dal, al):
                 "coperti": cop, "coperti_pizzeria": pcop, "coperti_ristorante": rcop,
                 "adulti": int(round(adulti)), "bambini": int(round(bambini)), "pizze": int(round(n_pizze)),
                 "menu": has_menu, "pagamento": doc["pagamento"]})
+            continue
+        if re.match(r"asporto", cliente, re.I):     # conto d'asporto: voce a parte
+            A = out["asporto"]
+            A["tot"] += resto
+            A["conti"] += 1
+            A["pizze"] += n_pizze
+            add("asporto", "Pizze", v_p)
+            add("asporto", "Altro (bibite, fritti…)", resto - v_p, 0, 0)
             continue
         if abs(piz) >= 0.005:
             P = out["pizzeria"]
