@@ -51,6 +51,7 @@ def _selftest():
         rsum = lambda r: {k: (r[k]["tot"], r[k].get("coperti"), r[k]["conti"], [(x["nome"], x["tot"], x["conti"], x["coperti"]) for x in r[k]["sub"]]) for k in ("ristorante", "pizzeria", "eventi", "camere")} | {"totale": r["totale"], "ditte": {k: v for k, v in r["ditte"].items() if k != "banco"}, "ditte_banco": [(b["cliente"], b["n"], round(b["tot"])) for b in r["ditte"]["banco"][:15]]}
         checks = [
             ("rip_anno", lambda db: rsum(Q.ripartizione(db, dt.date(2026, 1, 1), today))),
+            ("rip_eventi", lambda db: (lambda r: {"ev": {k: r["eventi"][k] for k in ("tot", "pizzeria", "ristorante", "coperti_pizzeria", "coperti_ristorante", "adulti", "bambini", "conti")}, "lista": [(e["giorno"], e["nome"], e["gruppo"], e["tot"], e["adulti"], e["bambini"], e["coperti"], e["pizzeria"]) for e in r["eventi_lista"][:12]], "camere": [(c["nome"], c["struttura"], c["conti"], c["tot"], c["mezza_pensione"], c["extra"]) for c in r["camere_lista"][:12]]})(Q.ripartizione(db, dt.date(2026, 1, 1), today))),
             ("rip_7dic", lambda db: rsum(Q.ripartizione(db, dt.date(2026, 12, 7), dt.date(2026, 12, 7)))),
             ("kpi_anno", lambda db: Q.kpi(db, dt.date(2026, 1, 1), today)["incasso"]),
             ("ultimo_giorno", lambda db: Q.ultimo_giorno_con_vendite(db, today)),
