@@ -321,9 +321,6 @@ async function viewOggi(v, alive) {
     <div class="big">${E2(k.incasso)} ${k.incasso ? imp2(k.netto) : ""}</div>
     <div class="deltas">
       ${nothing ? "<span>Nessun conto registrato in questo giorno.</span>" : ""}
-      ${!nothing && d.giorno === iso(new Date()) ? "<span><b>Giornata in corso</b>: i confronti sono con giornate intere.</span>" : ""}
-      ${!nothing && m && m.n ? `<span>${delta(k.incasso, m.incasso)} vs media del ${dow} (${m.n} sett.)</span>` : ""}
-      ${!nothing && ly.conti ? `<span>${delta(k.incasso, ly.incasso)} vs un anno fa</span>` : ""}
     </div>
   </div>
   <div class="tiles" data-govendite="conti">
