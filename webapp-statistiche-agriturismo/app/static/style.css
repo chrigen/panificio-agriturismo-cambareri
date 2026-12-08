@@ -316,3 +316,4 @@ table.ivat td.good { color: var(--good); }
 .paybox b { font-variant-numeric: tabular-nums; }
 .paybox .off { color: var(--bad); font-size: 13.5px; margin-top: 2px; }
 .paybox .off b { font-weight: 600; white-space: nowrap; }
+.paybox .off small { display: block; font-size: 12px; opacity: .85; }
